@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+
+# test/ekran goruntusu ciktilari
+procthor_test_frame.png
+walk_house_selftest.png
