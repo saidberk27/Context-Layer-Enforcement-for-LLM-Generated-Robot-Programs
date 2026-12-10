@@ -1,6 +1,15 @@
 """En basit ProcTHOR evi (tek oda) icinde WASD ile yuru - tam ekran.
 
-Kontroller
+Modlar (ekranin ustunde "MOD: MANUEL" / "MOD: AI" yazar)
+    TAB          MANUEL <-> AI mod gecisi
+    F2           3. sahis / 1. sahis kamera (her iki modda)
+    AI modunda klavye prompt kutusuna yazar (WASD vb. devre disi):
+        Enter = promptu programa cevir ve calistir | ESC = programi durdur (bossa manuel moda don)
+        Up/Down = komut gecmisi | ornek: "2 metre ileri git, saga don 90 derece, kumandayi al"
+        '/' ile baslayan prompt ham programdir: /move_forward(1); turn_right(90)
+    (Program uretimi su an kural tabanli; serbest metin icin LLM sonra baglanacak - ai_control.py)
+
+Kontroller (MANUEL mod)
     W / S        ileri / geri
     A / D        sola / saga kay (strafe)
     Fare         etrafa bak (yaw + pitch). Imlec gizli; ekranin sag/sol kenarina dayarsan
@@ -34,6 +43,7 @@ os.environ.setdefault("MESA_D3D12_DEFAULT_ADAPTER_NAME", "NVIDIA")  # GTX 1650'y
 
 import numpy as np
 import pygame
+import ai_control
 from ai2thor.controller import Controller
 from procthor.databases import DEFAULT_PROCTHOR_DATABASE
 from procthor.generation import HouseGenerator
@@ -290,8 +300,14 @@ def crosshair(screen, cx, cy, active=False):
     pygame.draw.circle(screen, ring, (cx, cy), 2)
 
 
-def draw(screen, frame, font, hint_until, fps, mouse_on, view, show_crosshair=True,
-         target_ok=False, target_label="", held_name="", toast=""):
+MANUAL_HINT = ("TAB: AI modu | WASD yuru | Fare/QE bak | F al/etkilesim | G birak | "
+               "V/F2 kamera | R yeni ev | ESC cikis")
+AI_HINT = "TAB: manuel mod | Enter: calistir | ESC: durdur/manuel | Up/Down: gecmis | F2: kamera"
+
+
+def draw(screen, frame, font, font_big, hint_until, hint, fps, mouse_on, view, ai_mode,
+         show_crosshair=True, target_ok=False, target_label="", held_name="", toast="",
+         hud_bottom=None, overlay=None):
     sw, sh = screen.get_size()
     screen.blit(to_surface(frame, (sw, sh)), (0, 0))
     if show_crosshair:  # sadece 1. sahista: ekranin tam ortasi = ajanin baktigi nokta
@@ -301,23 +317,33 @@ def draw(screen, frame, font, hint_until, fps, mouse_on, view, show_crosshair=Tr
         surf = font.render(s, True, color, (0, 0, 0))
         screen.blit(surf, (pos[0] - surf.get_width() if right else pos[0], pos[1]))
 
+    ai_control.draw_mode_label(screen, font_big, ai_mode)   # ustte ortada: MOD: MANUEL / MOD: AI
     if time.time() < hint_until:
-        text("WASD yuru | Fare/QE bak | F al/etkilesim | G birak | V kamera | R yeni ev | ESC cikis",
-             (20, 20))
+        text(hint, (20, 64))
     info = f"{view} | {fps:3.0f} fps" + ("" if mouse_on else " | fare kapali")
     text(info, (sw - 20, 20), (255, 255, 0), right=True)
 
     # sol alt kose, asagidan yukariya: Elde / nisangahtaki nesne / son bildirim
+    # (AI modunda program paneli ve prompt kutusunun ustunden baslar)
     lines = [("Elde: " + (held_name or "-"), (255, 200, 80))]
     if target_label:
         lines.append((target_label, (255, 255, 255)))
     if toast:
         lines.append((toast, (120, 255, 120)))
-    y = sh - 20 - 30
+    y = (hud_bottom if hud_bottom is not None else sh - 20) - 30
     for s, color in lines:
         text(s, (20, y), color)
         y -= 34
+    if overlay:
+        overlay()
     pygame.display.flip()
+
+
+class _NoKeys:
+    """AI modunda klavye hareket icin okunmaz (tuslar prompt kutusuna gider)."""
+
+    def __getitem__(self, k):
+        return False
 
 
 def main():
@@ -354,27 +380,73 @@ def main():
     size = (1280, 720) if args.windowed else (0, 0)
     screen = pygame.display.set_mode(size, flags)
     pygame.display.set_caption("ProcTHOR - WASD ile yuru")
-    font = pygame.font.SysFont("monospace", 22)
+    font = pygame.font.SysFont("dejavusansmono,monospace", 22)
+    font_big = pygame.font.SysFont("dejavusansmono,monospace", 30, bold=True)
     clock = pygame.time.Clock()
     # Imleci gizle ama KILITLEME: gizli+kilitli imlec SDL'de relative mode acar, WSLg'de kenara takilir
     pygame.mouse.set_visible(False)
     mouse = MouseLook(screen.get_size())
 
-    hint_until = time.time() + 10
+    hint, hint_until = MANUAL_HINT, time.time() + 10
+    ai = ai_control.AIPanel()       # AI modunun durumu (prompt kutusu, program, calistirici)
+    ai_mode = False
+    no_keys = _NoKeys()
     pending = None                  # bekleyen etkilesim: 'primary' | 'drop'
     toast, toast_until = "", 0.0
     target_label, target_ok = "", False
     frame_idx = 0
+
+    def switch_mode(to_ai):
+        nonlocal ai_mode, hint, hint_until
+        if to_ai == ai_mode:
+            return
+        ai_mode = to_ai
+        if to_ai:
+            pygame.key.start_text_input()
+            pygame.key.set_repeat(400, 35)      # Backspace/ok tuslari basili tutulunca tekrar etsin
+            hint = AI_HINT
+        else:
+            if ai.running:
+                ai.stop("Manuel moda gecildi")
+            pygame.key.stop_text_input()
+            pygame.key.set_repeat()             # tekrar kapali
+            mouse.reset()
+            hint = MANUAL_HINT
+        hint_until = time.time() + 6
+
     running = True
     try:
         while running:
             for e in pygame.event.get():
                 if e.type == pygame.QUIT:
                     running = False
+                elif e.type == pygame.MOUSEWHEEL:
+                    tp_dist = max(TP_DIST_MIN, min(TP_DIST_MAX, tp_dist - e.y * 0.2))
+                elif e.type == pygame.TEXTINPUT:
+                    if ai_mode:
+                        ai.box.insert(e.text)
                 elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
-                    pending = "primary"
+                    if not ai_mode:
+                        pending = "primary"
                 elif e.type == pygame.KEYDOWN:
-                    if e.key == pygame.K_ESCAPE:
+                    if e.key == pygame.K_TAB:
+                        switch_mode(not ai_mode)
+                    elif e.key == pygame.K_F2:
+                        third_person = not third_person
+                    elif ai_mode:
+                        # AI modu: tuslar prompt kutusuna gider
+                        if e.key == pygame.K_ESCAPE:
+                            if ai.running:
+                                ai.stop()
+                            else:
+                                switch_mode(False)
+                        else:
+                            prompt = ai.box.on_key(e)
+                            if prompt:
+                                print("AI prompt:", prompt)
+                                ai.submit(prompt)
+                                print("Program:", ai.program_lines or ai.status)
+                    elif e.key == pygame.K_ESCAPE:
                         running = False
                     elif e.key == pygame.K_f:
                         pending = "primary"
@@ -394,10 +466,13 @@ def main():
                         frame = ev.frame
                         mouse.reset()
                         hint_until = time.time() + 4
-                elif e.type == pygame.MOUSEWHEEL:
-                    tp_dist = max(TP_DIST_MIN, min(TP_DIST_MAX, tp_dist - e.y * 0.2))
 
-            keys = pygame.key.get_pressed()
+            keys = no_keys if ai_mode else pygame.key.get_pressed()
+
+            # ---- AI modu: calisan programdan bu karenin niyeti ----
+            intent = ai.step() if ai_mode else {}
+            if intent.get("interact") and not pending:
+                pending = intent["interact"]
 
             # ---- etkilesim / nisangah sorgusu (render yok) ----
             held = ev.metadata.get("inventoryObjects", [])
@@ -406,6 +481,8 @@ def main():
                 toast_until = time.time() + TOAST_SECONDS
                 pending = None
                 print(toast)
+                if ai_mode:
+                    ai.last_msg = toast
             elif frame_idx % QUERY_EVERY == 0:
                 _, obj = look_target(c)
                 target_label = describe_target(obj, held)
@@ -413,9 +490,11 @@ def main():
             held_name = held[0]["objectType"] if held else ""
 
             # ---- bakis (ara adimlarda render yok: sadece son adim kare uretir) ----
-            dx, dy, edge = mouse.read()
+            dx, dy, edge = (0, 0, 0) if ai_mode else mouse.read()
             yaw += dx * MOUSE_SENS + edge * EDGE_TURN   # imlec kenardaysa donmeye devam et
             pitch += dy * MOUSE_SENS
+            yaw += intent.get("yaw", 0.0)               # AI programinin donusleri
+            pitch += intent.get("pitch", 0.0)
             if keys[pygame.K_RIGHT] or keys[pygame.K_e]:
                 yaw += KEY_TURN
             if keys[pygame.K_LEFT] or keys[pygame.K_q]:
@@ -429,10 +508,13 @@ def main():
 
             # ---- hareket ----
             step = RUN_STEP if (keys[pygame.K_LSHIFT] or keys[pygame.K_RSHIFT]) else WALK_STEP
-            moves = [a for k, a in ((pygame.K_w, "MoveAhead"), (pygame.K_s, "MoveBack"),
-                                    (pygame.K_a, "MoveLeft"), (pygame.K_d, "MoveRight"))
+            moves = [dict(action=a, moveMagnitude=step)
+                     for k, a in ((pygame.K_w, "MoveAhead"), (pygame.K_s, "MoveBack"),
+                                  (pygame.K_a, "MoveLeft"), (pygame.K_d, "MoveRight"))
                      if keys[k]]
-            look_changed = bool(dx or dy or edge or keys[pygame.K_RIGHT] or keys[pygame.K_LEFT]
+            moves += [dict(action=a, moveMagnitude=m) for a, m in intent.get("moves", [])]
+            look_changed = bool(dx or dy or edge or intent.get("yaw") or intent.get("pitch")
+                                or keys[pygame.K_RIGHT] or keys[pygame.K_LEFT]
                                 or keys[pygame.K_UP] or keys[pygame.K_DOWN]
                                 or keys[pygame.K_e] or keys[pygame.K_q])
 
@@ -440,13 +522,18 @@ def main():
             if look_changed:
                 actions.append(dict(action="RotateLook", rotation=dict(x=0, y=yaw, z=0),
                                     horizon=pitch))
-            actions += [dict(action=m, moveMagnitude=step) for m in moves]
+            actions += moves
             if not actions:
                 actions.append(dict(action="Pass"))
             # 3. sahista kamera guncellemesi en son adim olur (ajanin yeni konumuna gore) ve o render eder
+            blocked = False
             for i, act in enumerate(actions):
                 last = (i == len(actions) - 1) and not third_person
                 ev = c.step(renderImage=last, **act)
+                if act["action"].startswith("Move") and not ev.metadata["lastActionSuccess"]:
+                    blocked = True
+            if ai_mode:
+                ai.feedback = {"blocked": blocked}      # program, engele takildi mi diye bakar
             if third_person:
                 cam_pos, cam_rot = third_person_pose(ev.metadata["agent"]["position"], yaw,
                                                      tp_dist, bounds)
@@ -458,11 +545,17 @@ def main():
                 frame = ev.frame
 
             frame_idx += 1
-            draw(screen, frame, font, hint_until, clock.get_fps(), mouse.enabled,
-                 "3. sahis" if third_person else "1. sahis",
+            geom = hud_bottom = overlay = None
+            if ai_mode:   # program paneli + prompt kutusu; HUD yazilari bunlarin ustune kayar
+                geom = ai_control.layout(ai, screen.get_size(), font.get_linesize())
+                hud_bottom = geom[1].top - 10
+                overlay = lambda: ai_control.draw_panel(screen, font, ai, geom)
+            draw(screen, frame, font, font_big, hint_until, hint, clock.get_fps(), mouse.enabled,
+                 "3. sahis" if third_person else "1. sahis", ai_mode,
                  show_crosshair=not third_person, target_ok=target_ok,
                  target_label=target_label, held_name=held_name,
-                 toast=toast if time.time() < toast_until else "")
+                 toast=toast if time.time() < toast_until else "",
+                 hud_bottom=hud_bottom, overlay=overlay)
             clock.tick(60)
     finally:
         pygame.quit()
