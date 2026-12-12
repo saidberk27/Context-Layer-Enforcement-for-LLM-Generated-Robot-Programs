@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/common.schema.json",
+  "title": "Common definitions",
+  "description": "Building blocks shared by every knowledge-layer schema. Not a document type by itself.",
+  "$defs": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of the SCHEMA a document conforms to."
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Semantic version of a CONTENT artifact (ontology, atom dictionary, ...)."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{1,95}$",
+      "description": "Stable identifier. Never reused for different content."
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "description": "Content hash of the referenced artifact (canonical JSON, sorted keys, UTF-8)."
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ref": {
+      "type": "object",
+      "description": "Pointer to another knowledge artifact. 'hash' pins the exact content that was used.",
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "version": { "$ref": "#/$defs/semver" },
+        "hash": { "$ref": "#/$defs/hash" }
+      },
+      "additionalProperties": false
+    },
+    "file_ref": {
+      "type": "object",
+      "description": "Pointer to a file in the knowledge store (path is relative to the knowledge/ directory).",
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "hash": { "$ref": "#/$defs/hash" }
+      },
+      "additionalProperties": false
+    },
+    "basis": {
+      "enum": ["sensed", "human", "prior", "derived", "unknown"],
+      "description": "Where a fact comes from. sensed = the robot measured it; human = a person stated it; prior = generic class-level assumption; derived = computed from other facts (weakest input wins); unknown = no answer available. Precedence on conflict: human > sensed > prior."
+    },
+    "confidence": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "evidence_item": {
+      "type": "object",
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "enum": ["frame", "trace", "observation", "human_decision", "prior", "artifact", "note"] },
+        "ref": { "type": "string", "minLength": 1, "description": "Id, path or hash of the evidence." },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "evidence": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/evidence_item" }
+    },
+    "frame": {
+      "type": "object",
+      "description": "Coordinate frame all positions in a document refer to.",
+      "required": ["name", "units"],
+      "properties": {
+        "name": { "type": "string", "description": "e.g. robot_odometry" },
+        "units": { "enum": ["m"] },
+        "origin": { "type": "string", "description": "How the origin is defined, e.g. 'robot start pose'." },
+        "axes": { "type": "string", "description": "e.g. '+y = initial heading, +x = initial right; heading 0 = +y, positive = clockwise'." },
+        "anchor": {
+          "type": "object",
+          "description": "A recognisable landmark that lets a later run re-localise into this frame.",
+          "required": ["label"],
+          "properties": {
+            "label": { "type": "string" },
+            "x": { "type": "number" },
+            "y": { "type": "number" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "pose": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "heading_deg": { "type": "number" },
+        "pitch_deg": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "text": {
+      "type": "object",
+      "description": "Human-written text. 'original' keeps the author's own words; 'en' is the English normalisation fed to LLMs.",
+      "required": ["original"],
+      "properties": {
+        "original": { "type": "string", "minLength": 1 },
+        "lang": { "type": "string", "pattern": "^[a-z]{2,3}$" },
+        "en": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "param": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "type": { "enum": ["number", "boolean", "string", "object_name", "region"] },
+        "unit": { "type": "string" },
+        "optional": { "type": "boolean" },
+        "default": {},
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "atom_name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "not": { "enum": ["last", "true", "false"] },
+      "description": "Propositional LTLf atom. Lower-case; 'last', 'true', 'false' are reserved."
+    },
+    "atom_template": {
+      "type": "string",
+      "pattern": "^[a-z]([a-z0-9_]|\\{[a-z][a-z0-9_]*\\})*$",
+      "description": "Atom name that may contain {param} placeholders, e.g. holding_{obj}."
+    },
+    "ltlf": {
+      "type": "object",
+      "description": "An LTLf formula over concrete atoms. Grammar: see knowledge/docs/ltlf-syntax.md.",
+      "required": ["syntax", "formula", "atoms"],
+      "properties": {
+        "syntax": { "const": "ltlf-v1" },
+        "formula": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "atoms": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/atom_name" },
+          "description": "Every atom used in 'formula' (checked by the validator, not by JSON Schema)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ltlf_template": {
+      "type": "object",
+      "description": "Like ltlf, but atoms may contain {param} placeholders.",
+      "required": ["syntax", "formula", "atoms"],
+      "properties": {
+        "syntax": { "const": "ltlf-v1" },
+        "formula": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "atoms": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/atom_template" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ltlf_clause": {
+      "type": "object",
+      "description": "An LTLf formula with its role and a plain-language reading a human can approve.",
+      "required": ["id", "role", "nl", "ltlf"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Local id, unique inside the document." },
+        "role": { "enum": ["goal", "safety", "ordering", "precondition", "postcondition", "invariant"] },
+        "nl": { "type": "string", "minLength": 1, "description": "What the formula means, in plain English." },
+        "ltlf": { "$ref": "#/$defs/ltlf" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

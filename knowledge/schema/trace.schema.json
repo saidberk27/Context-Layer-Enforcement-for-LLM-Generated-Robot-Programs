@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/trace.schema.json",
+  "title": "Execution trace line",
+  "description": "Schema of ONE line of a trace .jsonl file. A trace is: one 'header' line, then 'step' lines, then one 'end' line. LTLf formulas are evaluated over the sequence of step lines.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["type", "schema_version", "record_id", "atoms_ref", "robot_ref", "started_at"],
+      "properties": {
+        "type": { "const": "header" },
+        "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+        "record_id": { "$ref": "common.schema.json#/$defs/id" },
+        "atoms_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "robot_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "sampling": { "enum": ["primitive_boundary", "every_frame"] },
+        "started_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "time_of_day": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "i", "event", "t_s", "atoms"],
+      "properties": {
+        "type": { "const": "step" },
+        "i": { "type": "integer", "minimum": 0, "description": "Step index; LTLf position." },
+        "event": { "enum": ["primitive_start", "primitive_end", "sense", "interrupt"] },
+        "t_s": { "type": "number", "minimum": 0, "description": "Seconds since the program started." },
+        "wall_clock": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "line": { "type": "integer", "minimum": 0, "description": "Program line, 0 = none." },
+        "primitive": { "type": "string" },
+        "pose": { "$ref": "common.schema.json#/$defs/pose" },
+        "held": { "type": "string" },
+        "atoms": {
+          "type": "object",
+          "description": "Truth value of every atom used by the record's formulas at this step.",
+          "additionalProperties": { "type": "boolean" }
+        },
+        "result": { "description": "Return value of the primitive, if any." },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["type", "steps", "outcome"],
+      "properties": {
+        "type": { "const": "end" },
+        "steps": { "type": "integer", "minimum": 0 },
+        "outcome": { "enum": ["finished", "error", "interrupted"] },
+        "finished_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

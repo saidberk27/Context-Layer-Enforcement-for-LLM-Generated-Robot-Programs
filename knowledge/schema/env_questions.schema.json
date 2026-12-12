@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/env_questions.schema.json",
+  "title": "Environment question bank",
+  "description": "Competency questions: what a robot that has never seen this place must know before it can work safely and usefully. The structure of the environment ontology is derived from these questions, never the other way round. 'answerable_by' separates questions the robot can extract itself (sensor) from those that need generic assumptions (prior) or a person (human).",
+  "type": "object",
+  "required": ["schema_version", "id", "version", "questions"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "version": { "$ref": "common.schema.json#/$defs/semver" },
+    "derived_by": {
+      "type": "object",
+      "description": "The designer agent run that produced / extended this bank (empty for hand-written banks).",
+      "properties": {
+        "agent": { "type": "string" },
+        "model": { "type": "string" },
+        "prompt_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "derived_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+      },
+      "additionalProperties": false
+    },
+    "questions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/question" } }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "question": {
+      "type": "object",
+      "required": ["id", "text", "axis", "required", "answerable_by", "needed_for"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^q_[a-z][a-z0-9_]*$" },
+        "text": { "type": "string", "minLength": 5, "description": "English." },
+        "axis": { "enum": ["safety", "navigability", "perception", "task_semantics", "social", "temporal"] },
+        "required": { "type": "boolean", "description": "If true the robot must not start work while this is 'unknown'." },
+        "answerable_by": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "enum": ["sensor", "prior", "human"] }
+        },
+        "needed_for": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "The decisions or behaviours the answer changes." },
+        "extraction_hints": { "type": "array", "items": { "type": "string" }, "description": "Feature names (env_observation) that help answer it." },
+        "if_unknown": { "enum": ["observe", "ask_human", "assume_prior", "stop"], "default": "ask_human" },
+        "origin": { "enum": ["seed", "designer_agent", "human"], "default": "seed" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

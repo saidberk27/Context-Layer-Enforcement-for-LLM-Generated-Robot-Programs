@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/env_observation.schema.json",
+  "title": "Environment observation",
+  "description": "Schema of ONE line of an observations .jsonl file: a feature extracted from the robot's own sensors by an extractor (deterministic code or a vision/LLM agent). Observations are raw findings, not conclusions: the answerer agent turns them into answers. Always basis = sensed, always with evidence.",
+  "type": "object",
+  "required": ["schema_version", "id", "extractor", "feature", "value", "observed_at", "evidence", "confidence"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "extractor": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["deterministic", "vlm", "llm"] },
+        "version": { "type": "string" },
+        "model": { "type": "string" },
+        "prompt_ref": { "$ref": "common.schema.json#/$defs/ref" }
+      },
+      "additionalProperties": false
+    },
+    "feature": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$", "description": "Dotted name, e.g. floor.material, light.level, opening.door, object.instance." },
+    "subject": {
+      "type": "object",
+      "description": "What the feature is about.",
+      "properties": {
+        "type": { "enum": ["object", "region", "point", "opening", "surface", "scene"] },
+        "label": { "type": "string" },
+        "region": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "value": { "description": "The extracted value; free-form but must be JSON." },
+    "unit": { "type": "string" },
+    "location": {
+      "type": "object",
+      "description": "Where, in the environment frame.",
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "extent_m": { "type": "number", "minimum": 0 },
+        "height_m": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "observed_from": { "$ref": "common.schema.json#/$defs/pose" },
+    "observed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "evidence": { "type": "array", "minItems": 1, "items": { "$ref": "common.schema.json#/$defs/evidence_item" } },
+    "confidence": { "$ref": "common.schema.json#/$defs/confidence" },
+    "notes": { "type": "string" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/env_answer.schema.json",
+  "title": "Environment answer",
+  "description": "The answerer agent's answer to ONE competency question. Every answer states where it comes from. 'unknown' is a valid and useful answer: it drives follow-up (observe / ask a human). Precedence when sources disagree: human > sensed > prior; the losing value is kept in 'conflicts', never silently dropped.",
+  "type": "object",
+  "required": ["schema_version", "question_id", "answer", "summary", "basis", "confidence", "answered_by", "answered_at"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "question_id": { "type": "string", "pattern": "^q_[a-z][a-z0-9_]*$" },
+    "answer": { "description": "Structured answer. Shape is chosen by the answerer agent; may be null when basis is unknown." },
+    "summary": { "type": "string", "maxLength": 240, "description": "One short English sentence for prompt context." },
+    "basis": { "$ref": "common.schema.json#/$defs/basis" },
+    "confidence": { "$ref": "common.schema.json#/$defs/confidence" },
+    "evidence": { "$ref": "common.schema.json#/$defs/evidence" },
+    "conflicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["basis", "value"],
+        "properties": {
+          "basis": { "$ref": "common.schema.json#/$defs/basis" },
+          "value": {},
+          "note": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "follow_up": {
+      "type": "object",
+      "required": ["action"],
+      "properties": {
+        "action": { "enum": ["none", "observe", "ask_human", "stop"] },
+        "task": { "type": "string", "description": "What to observe or ask, in plain English." }
+      },
+      "additionalProperties": false
+    },
+    "stale_after": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "answered_by": {
+      "type": "object",
+      "required": ["agent"],
+      "properties": {
+        "agent": { "type": "string" },
+        "model": { "type": "string" },
+        "prompt_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "run_id": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "answered_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "basis": { "enum": ["sensed", "human", "prior", "derived"] } }, "required": ["basis"] },
+      "then": { "required": ["evidence"], "properties": { "evidence": { "minItems": 1 } } }
+    },
+    {
+      "if": { "properties": { "basis": { "const": "unknown" } }, "required": ["basis"] },
+      "then": { "required": ["follow_up"], "properties": { "confidence": { "const": 0 } } }
+    }
+  ],
+  "additionalProperties": false
+}

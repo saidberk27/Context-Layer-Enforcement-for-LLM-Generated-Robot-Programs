@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/human_decision.schema.json",
+  "title": "Human decision",
+  "description": "A standing decision by a person that the robot must respect or take into account. restriction = hard rule ('never switch the TV on before noon'); preference = a choice that makes no functional difference but matters to people ('use the yellow cloth for cups'); default = the person's usual answer when a question is ambiguous. Priority on conflict: hard restriction > everything; otherwise higher 'priority' wins; ties go to the newer decision.",
+  "type": "object",
+  "required": ["schema_version", "id", "kind", "status", "statement", "decided_by", "decided_at", "origin"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "kind": { "enum": ["restriction", "preference", "default"] },
+    "status": { "enum": ["active", "suspended", "expired", "superseded"] },
+    "statement": { "$ref": "common.schema.json#/$defs/text", "description": "The decision in the person's own words plus an English normalisation ('en' is required)." },
+    "rationale": { "$ref": "common.schema.json#/$defs/text", "description": "Why. LLMs generalise from the reason, so keep it." },
+    "priority": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50 },
+    "applies_to": {
+      "type": "object",
+      "description": "Scope. Omitted fields mean 'everywhere / everyone'.",
+      "properties": {
+        "environment_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "regions": { "type": "array", "items": { "type": "string" } },
+        "object_classes": { "type": "array", "items": { "type": "string" } },
+        "actions": { "type": "array", "items": { "type": "string" }, "description": "DSL primitive names." },
+        "persons": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "valid_from": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "valid_until": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "schedule": { "type": "string", "description": "Recurring validity in plain words, e.g. 'every day 22:00-07:00'. Enforced rules should instead use a clock atom in 'formal'." },
+
+    "formal": {
+      "type": "object",
+      "description": "restriction only: the rule as an LTLf safety formula over atoms from the atom dictionary.",
+      "required": ["clause", "atoms_ref"],
+      "properties": {
+        "clause": { "$ref": "common.schema.json#/$defs/ltlf_clause" },
+        "atoms_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "grounding_status": {
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": { "enum": ["enforceable", "missing_atoms"] },
+            "missing_atoms": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/atom_name" } }
+          },
+          "if": { "properties": { "state": { "const": "missing_atoms" } }, "required": ["state"] },
+          "then": { "required": ["missing_atoms"] },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "enforcement": {
+      "type": "object",
+      "description": "restriction only.",
+      "required": ["mode", "on_violation", "check"],
+      "properties": {
+        "mode": { "enum": ["hard", "soft"] },
+        "on_violation": { "enum": ["refuse", "ask_human", "warn"] },
+        "check": { "enum": ["pre_execution", "runtime_monitor", "both"] },
+        "override": { "enum": ["none", "recorded_human_decision"], "default": "none", "description": "A prompt can never override a restriction; only a recorded human decision can." }
+      },
+      "additionalProperties": false
+    },
+
+    "choice_point": {
+      "type": "object",
+      "description": "preference only: the situation in which a choice arises.",
+      "properties": {
+        "task": { "type": "string" },
+        "action": { "type": "string" },
+        "object_class": { "type": "string" },
+        "context": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "preferred": {
+      "type": "object",
+      "description": "preference only.",
+      "required": ["description"],
+      "properties": {
+        "value": {},
+        "description": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "acceptable_alternatives": { "type": "array", "items": { "type": "string" } },
+    "functional_difference": { "enum": ["none", "minor", "significant"] },
+    "importance": { "enum": ["social", "aesthetic", "hygiene", "safety", "other"] },
+    "strength": { "enum": ["must", "should", "nice_to_have"] },
+
+    "question": { "type": "string", "description": "default only: the recurring question this answers." },
+    "default_answer": { "description": "default only." },
+
+    "decided_by": { "type": "string", "minLength": 1 },
+    "decided_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "supersedes": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ref" } },
+    "origin": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "source": { "enum": ["interview", "approval_edit", "manual"] },
+        "record_ref": { "$ref": "common.schema.json#/$defs/ref", "description": "Runtime record whose approval produced this decision." }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "restriction" } }, "required": ["kind"] },
+      "then": { "required": ["formal", "enforcement"], "properties": { "statement": { "required": ["original", "en"] } } }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "preference" } }, "required": ["kind"] },
+      "then": { "required": ["choice_point", "preferred", "functional_difference", "importance", "strength", "rationale"] }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "default" } }, "required": ["kind"] },
+      "then": { "required": ["question", "default_answer"] }
+    },
+    {
+      "if": { "properties": { "kind": { "enum": ["preference", "default"] } }, "required": ["kind"] },
+      "then": { "properties": { "formal": false, "enforcement": false } }
+    }
+  ],
+  "additionalProperties": false
+}

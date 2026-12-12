@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/template.schema.json",
+  "title": "Parametric template",
+  "description": "A generalisation of approved records: the same program and formula with slots, e.g. 'pick up {obj} and put it on {surface}'. Slots appear as {slot} in the program, in the formulas and inside atom names.",
+  "type": "object",
+  "required": ["schema_version", "id", "version", "name", "intents", "slots", "program_template", "ltlf_clauses", "derived_from", "status"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "version": { "$ref": "common.schema.json#/$defs/semver" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "description": { "type": "string" },
+    "intents": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" },
+      "description": "Example commands (any language) that map to this template, with slots in braces."
+    },
+    "slots": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/param" }
+    },
+    "program_template": { "type": "string", "minLength": 1 },
+    "ltlf_clauses": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "role", "nl", "ltlf"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "role": { "enum": ["goal", "safety", "ordering", "precondition", "postcondition", "invariant"] },
+          "nl": { "type": "string", "minLength": 1 },
+          "ltlf": { "$ref": "common.schema.json#/$defs/ltlf_template" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "derived_from": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/ref" },
+      "description": "Approved records this template generalises."
+    },
+    "robot_ref": { "$ref": "common.schema.json#/$defs/ref" },
+    "atoms_ref": { "$ref": "common.schema.json#/$defs/ref" },
+    "status": { "enum": ["candidate", "approved", "deprecated"] },
+    "approved_by": { "type": "string" },
+    "approved_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+  },
+  "if": { "properties": { "status": { "const": "approved" } }, "required": ["status"] },
+  "then": { "required": ["approved_by", "approved_at"] },
+  "additionalProperties": false
+}

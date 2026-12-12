@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/atoms.schema.json",
+  "title": "LTLf atom dictionary",
+  "description": "Grounds every atom used in LTLf formulas (task formulas and human restrictions) in something the robot can actually observe. An atom whose status is not 'implemented' makes every formula that uses it unenforceable.",
+  "type": "object",
+  "required": ["schema_version", "id", "version", "robot_ref", "sampling", "atoms"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "version": { "$ref": "common.schema.json#/$defs/semver" },
+    "robot_ref": { "$ref": "common.schema.json#/$defs/ref" },
+    "sampling": {
+      "type": "object",
+      "description": "When atom values are recorded into the trace. One trace step = one logical event, not one simulation frame.",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["primitive_boundary", "every_frame"] },
+        "include_sense_events": { "type": "boolean" },
+        "note": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "atoms": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/atom" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "atom": {
+      "type": "object",
+      "required": ["name", "description", "kind", "grounding", "status"],
+      "properties": {
+        "name": { "$ref": "common.schema.json#/$defs/atom_template", "description": "Concrete name, or a template such as holding_{obj} that is instantiated per object / region." },
+        "description": { "type": "string" },
+        "params": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/param" } },
+        "kind": { "enum": ["robot_state", "perception", "world_fact", "clock", "derived"] },
+        "grounding": {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "enum": ["dsl_expression", "sensor_reading", "trace_field", "clock_comparison", "derived_formula"] },
+            "expression": { "type": "string", "description": "Boolean expression over DSL sensors / trace fields, e.g. holding() == \"{obj}\"." },
+            "requires_primitives": { "type": "array", "items": { "type": "string" } },
+            "requires_sensors": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": false
+        },
+        "status": { "enum": ["implemented", "planned", "missing_sensor"] },
+        "notes": { "type": "string" }
+      },
+      "if": { "properties": { "status": { "const": "implemented" } }, "required": ["status"] },
+      "then": { "properties": { "grounding": { "required": ["type", "expression"] } } },
+      "additionalProperties": false
+    }
+  }
+}

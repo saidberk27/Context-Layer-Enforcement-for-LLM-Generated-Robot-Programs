@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://knowledge.local/schema/record.schema.json",
+  "title": "Runtime record",
+  "description": "One prompt -> program -> LTLf triple with its approval, provenance, context and execution result. Append-only: a change of status is written as a new version of the record (same id, higher revision).",
+  "type": "object",
+  "required": ["schema_version", "id", "revision", "created_at", "status", "prompt", "program", "ltlf_clauses", "generation", "context"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "id": { "$ref": "common.schema.json#/$defs/id" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "status": { "enum": ["draft", "approved", "rejected", "stale"], "description": "stale = approved earlier but no longer valid under the current DSL / atom dictionary." },
+    "prompt": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "lang": { "type": "string", "pattern": "^[a-z]{2,3}$" }
+      },
+      "additionalProperties": false
+    },
+    "program": {
+      "type": "object",
+      "required": ["code", "robot_ref"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "robot_ref": { "$ref": "common.schema.json#/$defs/ref", "description": "Robot ontology (and thus DSL version) the program was written and validated against." },
+        "ast_hash": { "$ref": "common.schema.json#/$defs/hash" },
+        "explanation": { "type": "array", "items": { "type": "string" }, "description": "Human-readable instruction lines derived from the AST." }
+      },
+      "additionalProperties": false
+    },
+    "ltlf_clauses": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/ltlf_clause" }
+    },
+    "template": {
+      "type": "object",
+      "description": "Set when the record is an instance of a parametric template.",
+      "required": ["ref", "slots"],
+      "properties": {
+        "ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "slots": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "generation": {
+      "type": "object",
+      "required": ["source"],
+      "properties": {
+        "source": { "enum": ["llm", "rule", "raw", "human"] },
+        "model": { "type": "string" },
+        "system_prompt_hash": { "$ref": "common.schema.json#/$defs/hash" },
+        "attempts": { "type": "integer", "minimum": 1 },
+        "latency_s": { "type": "number", "minimum": 0 },
+        "repair_errors": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "approval": {
+      "type": "object",
+      "required": ["decision", "decided_by", "decided_at"],
+      "properties": {
+        "decision": { "enum": ["approved", "rejected"] },
+        "edited": { "type": "boolean", "description": "True if the human changed the program and/or the formulas before approving." },
+        "decided_by": { "type": "string", "minLength": 1 },
+        "decided_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "comment": { "type": "string" },
+        "reason_codes": {
+          "type": "array",
+          "items": { "enum": ["wrong_program", "wrong_formula", "unsafe", "violates_decision", "inefficient", "other"] }
+        }
+      },
+      "if": { "properties": { "edited": { "const": true } }, "required": ["edited"] },
+      "then": { "properties": { "decision": { "const": "approved" } } },
+      "additionalProperties": false
+    },
+    "llm_original": {
+      "type": "object",
+      "description": "What the generator produced before human edits. Rejected and edited records are the most valuable negative / correction examples; keep them.",
+      "required": ["program"],
+      "properties": {
+        "program": { "type": "string" },
+        "ltlf_clauses": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ltlf_clause" } }
+      },
+      "additionalProperties": false
+    },
+    "context": {
+      "type": "object",
+      "required": ["robot_ref", "atoms_ref"],
+      "properties": {
+        "robot_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "atoms_ref": { "$ref": "common.schema.json#/$defs/ref", "description": "Atom dictionary the formulas are grounded in." },
+        "environment_ref": { "$ref": "common.schema.json#/$defs/ref" },
+        "decisions_in_force": { "type": "array", "items": { "$ref": "common.schema.json#/$defs/ref" }, "description": "Human decisions that applied when the record was made." },
+        "robot_context_text": { "type": "string", "description": "Snapshot of describe_robot() given to the generator." },
+        "house_id": { "type": "string", "description": "Simulator scene id. Reproducibility metadata only; never shown to the robot or the LLM." },
+        "clock": {
+          "type": "object",
+          "properties": {
+            "wall_clock": { "$ref": "common.schema.json#/$defs/timestamp" },
+            "time_of_day": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "execution": {
+      "type": "object",
+      "required": ["outcome"],
+      "properties": {
+        "outcome": { "enum": ["not_run", "finished", "error", "interrupted"] },
+        "trace": { "$ref": "common.schema.json#/$defs/file_ref" },
+        "notes": { "type": "array", "items": { "type": "string" } },
+        "error": { "type": "string" },
+        "error_codes": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" } },
+        "ltlf_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["clause_id", "verdict"],
+            "properties": {
+              "clause_id": { "type": "string" },
+              "verdict": { "enum": ["satisfied", "violated", "undetermined"] },
+              "first_violation_step": { "type": "integer", "minimum": 0 },
+              "evaluated_with": { "type": "string", "description": "Tool and version used to evaluate." }
+            },
+            "additionalProperties": false
+          }
+        },
+        "restriction_results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["decision_ref", "verdict"],
+            "properties": {
+              "decision_ref": { "$ref": "common.schema.json#/$defs/ref" },
+              "verdict": { "enum": ["satisfied", "violated", "undetermined", "not_applicable"] },
+              "first_violation_step": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "enum": ["approved", "rejected"] } }, "required": ["status"] },
+      "then": { "required": ["approval"] }
+    },
+    {
+      "if": { "properties": { "approval": { "properties": { "edited": { "const": true } }, "required": ["edited"] } }, "required": ["approval"] },
+      "then": { "required": ["llm_original"] }
+    }
+  ],
+  "additionalProperties": false
+}
