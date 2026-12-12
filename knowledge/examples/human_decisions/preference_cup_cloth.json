@@ -1,0 +1,27 @@
+{
+  "schema_version": "0.1.0",
+  "id": "hd.example.cup_cloth",
+  "kind": "preference",
+  "status": "suspended",
+  "statement": {
+    "original": "Bardakları silerken sarı bez kullan.",
+    "lang": "tr",
+    "en": "Use the yellow cloth when wiping cups."
+  },
+  "rationale": {
+    "original": "Pembe bez banyoya ait.",
+    "lang": "tr",
+    "en": "The pink cloth belongs to the bathroom."
+  },
+  "priority": 50,
+  "applies_to": { "object_classes": ["Cup", "Mug"] },
+  "choice_point": { "task": "wipe", "object_class": "Cup", "context": "choosing which cleaning cloth to use" },
+  "preferred": { "value": "yellow_cloth", "description": "The yellow cloth." },
+  "acceptable_alternatives": ["pink_cloth"],
+  "functional_difference": "none",
+  "importance": "hygiene",
+  "strength": "should",
+  "decided_by": "example",
+  "decided_at": "2026-12-12T12:00:00Z",
+  "origin": { "source": "manual" }
+}

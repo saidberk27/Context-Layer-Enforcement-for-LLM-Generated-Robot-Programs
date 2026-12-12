@@ -50,7 +50,7 @@
           "additionalProperties": false
         },
         "site_specific": { "const": false, "description": "Always false. Site facts belong in sensed or human answers." },
-        "status": { "enum": ["active", "deprecated"] }
+        "status": { "enum": ["draft", "active", "deprecated"], "description": "draft = written but not yet approved by a human; drafts are never injected into agent context." }
       },
       "additionalProperties": false
     }

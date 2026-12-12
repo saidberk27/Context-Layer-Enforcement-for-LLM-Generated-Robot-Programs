@@ -37,6 +37,7 @@ knowledge/
     templates/
     human_decisions/    <decision-id>.json
   prompts/              POML prompts for the three environment agents
+  examples/             invented illustrations of each document type (never real data)
 ```
 
 ## Principles
@@ -47,7 +48,8 @@ knowledge/
 2. **No simulator ground truth.** Scene ids and simulator versions are provenance metadata and are never
    put into robot or LLM context.
 3. **Priors are class-level.** "Wood floors are usually X" is a prior. "This floor is wood" is a sensed or
-   human fact. `env_prior.site_specific` is always `false`.
+   human fact. `env_prior.site_specific` is always `false`. A prior stays `draft` until a human approves it;
+   drafts are never injected into agent context.
 4. **Unknown is an answer.** It must carry a follow-up (`observe`, `ask_human`, `stop`).
 5. **Append-only and referenced by hash.** Artifacts point at each other with `{id, version, hash}`.
    Changing content means a new version, never an in-place edit.
@@ -94,9 +96,12 @@ python knowledge/validate.py trace knowledge/runtime/traces/<file>.jsonl
 
 ## Status
 
-* Done: format (schemas), LTLf syntax, robot ontology generator (written, not yet run).
-* Next: atom dictionary and trace recorder, seed question bank and priors, POML prompts for designer /
-  extractor / answerer.
+* Done: format (schemas), LTLf syntax, robot ontology generator (written, not yet run), core atom dictionary
+  (`runtime/atoms/atoms.core.json`), seed question bank (`environment/questions/seed.json`, 20 questions),
+  draft priors for floors and openings (`environment/priors/`, all `draft`), examples.
+* None of the data files has been validated yet: run `validate.py` on them.
+* Next: trace recorder (hooks into the ProgramRunner loop), POML prompts for designer / extractor / answerer,
+  cross-file checks (refs resolve, atoms exist in the dictionary, hashes match).
 
 ## Building the robot ontology
 

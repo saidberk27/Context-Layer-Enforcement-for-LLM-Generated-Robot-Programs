@@ -1,0 +1,159 @@
+{
+  "schema_version": "0.1.0",
+  "id": "priors.floor",
+  "version": "0.1.0",
+  "description": "Class-level assumptions about floors. DRAFT written by an AI assistant; not yet reviewed by a human, so none of it is injected into agent context until its status is 'active'. Qualitative values are rough, ordinal and deliberately low-confidence.",
+  "priors": [
+    {
+      "id": "prior.floor.material",
+      "domain": "floor",
+      "class": "floor.material",
+      "description": "Root of the floor-material taxonomy. Child classes override these properties.",
+      "properties": {},
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.material.wood",
+      "domain": "floor",
+      "class": "floor.material.wood",
+      "parent": "floor.material",
+      "description": "Wooden or wood-look floor (parquet, planks, laminate).",
+      "properties": {
+        "traction_dry": { "value": "good", "confidence": 0.5 },
+        "slip_risk_wet": { "value": "medium", "confidence": 0.4 },
+        "driving_noise": { "value": "medium", "confidence": 0.4 },
+        "wheeled_passability": { "value": "easy", "confidence": 0.6 },
+        "reflectivity": { "value": "medium", "confidence": 0.4 }
+      },
+      "rationale": "Hard and smooth: wheels roll easily; polished boards can reflect and creak.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.material.tile",
+      "domain": "floor",
+      "class": "floor.material.tile",
+      "parent": "floor.material",
+      "description": "Ceramic, porcelain or stone tiles.",
+      "properties": {
+        "traction_dry": { "value": "good", "confidence": 0.5 },
+        "slip_risk_wet": { "value": "high", "confidence": 0.6 },
+        "driving_noise": { "value": "medium", "confidence": 0.4 },
+        "wheeled_passability": { "value": "easy", "confidence": 0.6 },
+        "reflectivity": { "value": "high", "confidence": 0.5 }
+      },
+      "rationale": "Very smooth and often glossy; wet tiles are slippery; glossy surfaces can mislead cameras.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.material.concrete",
+      "domain": "floor",
+      "class": "floor.material.concrete",
+      "parent": "floor.material",
+      "description": "Bare or sealed concrete.",
+      "properties": {
+        "traction_dry": { "value": "good", "confidence": 0.5 },
+        "slip_risk_wet": { "value": "medium", "confidence": 0.4 },
+        "driving_noise": { "value": "medium", "confidence": 0.4 },
+        "wheeled_passability": { "value": "easy", "confidence": 0.6 },
+        "reflectivity": { "value": "low", "confidence": 0.5 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.material.carpet",
+      "domain": "floor",
+      "class": "floor.material.carpet",
+      "parent": "floor.material",
+      "description": "Carpet or large rug with pile.",
+      "properties": {
+        "traction_dry": { "value": "good", "confidence": 0.4 },
+        "slip_risk_wet": { "value": "low", "confidence": 0.4 },
+        "driving_noise": { "value": "low", "confidence": 0.6 },
+        "wheeled_passability": { "value": "moderate", "confidence": 0.5 },
+        "reflectivity": { "value": "low", "confidence": 0.6 }
+      },
+      "rationale": "Quiet, but thick pile resists small wheels; rug edges can catch them.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.material.vinyl",
+      "domain": "floor",
+      "class": "floor.material.vinyl",
+      "parent": "floor.material",
+      "description": "Vinyl, linoleum or rubber sheet flooring.",
+      "properties": {
+        "traction_dry": { "value": "good", "confidence": 0.4 },
+        "slip_risk_wet": { "value": "medium", "confidence": 0.4 },
+        "driving_noise": { "value": "low", "confidence": 0.4 },
+        "wheeled_passability": { "value": "easy", "confidence": 0.6 },
+        "reflectivity": { "value": "medium", "confidence": 0.4 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.level_change",
+      "domain": "floor",
+      "class": "floor.level_change",
+      "description": "Root of the level-change taxonomy (anything that makes the floor not flat).",
+      "properties": {},
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.level_change.threshold",
+      "domain": "floor",
+      "class": "floor.level_change.threshold",
+      "parent": "floor.level_change",
+      "description": "Door threshold or rug edge.",
+      "properties": {
+        "height": { "value": 0.015, "unit": "m", "range": [0.005, 0.03], "confidence": 0.5 },
+        "crossable_by_small_wheels": { "value": "usually", "confidence": 0.4 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.level_change.step",
+      "domain": "floor",
+      "class": "floor.level_change.step",
+      "parent": "floor.level_change",
+      "description": "A single step or stair riser.",
+      "properties": {
+        "height": { "value": 0.17, "unit": "m", "range": [0.1, 0.2], "confidence": 0.5 },
+        "crossable_by_wheeled_base": { "value": "no", "confidence": 0.7 },
+        "fall_hazard_going_down": { "value": "yes", "confidence": 0.9 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.floor.level_change.ramp",
+      "domain": "floor",
+      "class": "floor.level_change.ramp",
+      "parent": "floor.level_change",
+      "description": "An inclined surface connecting two levels.",
+      "properties": {
+        "slope": { "value": 5, "unit": "deg", "range": [3, 8], "confidence": 0.4 },
+        "crossable_by_wheeled_base": { "value": "depends_on_robot_max_slope", "confidence": 0.5 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    }
+  ]
+}

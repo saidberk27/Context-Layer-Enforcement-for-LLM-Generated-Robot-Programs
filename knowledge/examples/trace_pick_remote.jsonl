@@ -1,0 +1,5 @@
+{"type":"header","schema_version":"0.1.0","record_id":"rec.example.pick_remote","atoms_ref":{"id":"atoms.core","version":"0.1.0"},"robot_ref":{"id":"robot.procthor-sim","version":"0.1.0"},"sampling":"primitive_boundary","started_at":"2026-12-12T12:00:00Z","time_of_day":"12:00"}
+{"type":"step","i":0,"event":"primitive_start","t_s":0.0,"line":1,"primitive":"pick_up","pose":{"x":0.0,"y":0.0,"heading_deg":0.0,"pitch_deg":30.0},"held":"","atoms":{"holding_remotecontrol":false}}
+{"type":"step","i":1,"event":"sense","t_s":6.4,"line":1,"primitive":"pick_up","pose":{"x":1.2,"y":2.1,"heading_deg":35.0,"pitch_deg":30.0},"held":"","atoms":{"holding_remotecontrol":false}}
+{"type":"step","i":2,"event":"primitive_end","t_s":19.8,"line":1,"primitive":"pick_up","pose":{"x":1.5,"y":3.0,"heading_deg":35.0,"pitch_deg":38.0},"held":"RemoteControl","atoms":{"holding_remotecontrol":true},"result":true}
+{"type":"end","steps":3,"outcome":"finished","finished_at":"2026-12-12T12:00:20Z"}

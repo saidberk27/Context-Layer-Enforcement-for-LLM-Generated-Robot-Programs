@@ -1,0 +1,36 @@
+{
+  "schema_version": "0.1.0",
+  "id": "hd.example.tv_before_noon",
+  "kind": "restriction",
+  "status": "suspended",
+  "statement": {
+    "original": "Öğleden önce televizyon asla açılmasın.",
+    "lang": "tr",
+    "en": "Never switch the television on before noon."
+  },
+  "rationale": {
+    "original": "Sabahları evdekiler uyuyor.",
+    "lang": "tr",
+    "en": "The household sleeps in the morning."
+  },
+  "priority": 90,
+  "applies_to": { "object_classes": ["Television"], "actions": ["interact"] },
+  "formal": {
+    "clause": {
+      "id": "no_tv_before_noon",
+      "role": "safety",
+      "nl": "While it is before noon the television must not be on.",
+      "ltlf": {
+        "syntax": "ltlf-v1",
+        "formula": "G (before_noon -> !powered_on_television)",
+        "atoms": ["before_noon", "powered_on_television"]
+      }
+    },
+    "atoms_ref": { "id": "atoms.core", "version": "0.1.0" },
+    "grounding_status": { "state": "missing_atoms", "missing_atoms": ["before_noon", "powered_on_television"] }
+  },
+  "enforcement": { "mode": "hard", "on_violation": "refuse", "check": "both", "override": "none" },
+  "decided_by": "example",
+  "decided_at": "2026-12-12T12:00:00Z",
+  "origin": { "source": "manual" }
+}

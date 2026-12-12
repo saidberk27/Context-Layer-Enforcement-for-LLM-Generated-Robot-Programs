@@ -1,0 +1,68 @@
+{
+  "schema_version": "0.1.0",
+  "id": "priors.openings",
+  "version": "0.1.0",
+  "description": "Class-level assumptions about doors and windows. DRAFT written by an AI assistant; not yet reviewed by a human, so none of it is injected into agent context until its status is 'active'.",
+  "priors": [
+    {
+      "id": "prior.opening.door",
+      "domain": "opening",
+      "class": "opening.door",
+      "description": "Root of the door taxonomy.",
+      "properties": {
+        "state_varies": { "value": true, "confidence": 0.9 },
+        "passable_when_open": { "value": true, "confidence": 0.8 }
+      },
+      "rationale": "Doors open, close and lock, so a remembered state can go stale.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.opening.door.interior",
+      "domain": "opening",
+      "class": "opening.door.interior",
+      "parent": "opening.door",
+      "description": "Door between two rooms inside the same dwelling.",
+      "properties": {
+        "width": { "value": 0.8, "unit": "m", "range": [0.7, 0.9], "confidence": 0.5 },
+        "height": { "value": 2.0, "unit": "m", "range": [1.95, 2.1], "confidence": 0.5 }
+      },
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.opening.door.exterior",
+      "domain": "opening",
+      "class": "opening.door.exterior",
+      "parent": "opening.door",
+      "description": "Door that leads out of the dwelling (outside, stairwell, garden).",
+      "properties": {
+        "width": { "value": 0.9, "unit": "m", "range": [0.85, 1.0], "confidence": 0.5 },
+        "leads_outside_allowed_area": { "value": true, "confidence": 0.8 },
+        "default_assumption": { "value": "treat_as_no_go_until_a_human_says_otherwise", "confidence": 0.7 }
+      },
+      "rationale": "Crossing it would leave the area the robot is meant to stay in; staying inside is the safe default.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    },
+    {
+      "id": "prior.opening.window",
+      "domain": "opening",
+      "class": "opening.window",
+      "description": "A window.",
+      "properties": {
+        "passable": { "value": false, "confidence": 0.95 },
+        "sill_height": { "value": 0.9, "unit": "m", "range": [0.8, 1.1], "confidence": 0.4 },
+        "transparent": { "value": true, "confidence": 0.9 },
+        "openable": { "value": "often", "confidence": 0.5 }
+      },
+      "rationale": "Never a route for the robot, but a transparent surface sensors may misread and a place where the building boundary is.",
+      "source": { "kind": "author", "authored_by": "claude (draft, pending human review)" },
+      "site_specific": false,
+      "status": "draft"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "schema_version": "0.1.0",
+  "id": "atoms.core",
+  "version": "0.1.0",
+  "robot_ref": { "id": "robot.procthor-sim", "version": "0.1.0" },
+  "sampling": {
+    "mode": "primitive_boundary",
+    "include_sense_events": true,
+    "note": "One trace step per primitive start, primitive end and sense update. status 'implemented' means every signal the atom needs already exists in the robot; the trace recorder that evaluates the atoms is not written yet."
+  },
+  "atoms": [
+    {
+      "name": "holding_nothing",
+      "description": "The gripper is empty.",
+      "kind": "robot_state",
+      "grounding": { "type": "dsl_expression", "expression": "holding() == \"\"", "requires_primitives": ["holding"], "requires_sensors": ["gripper"] },
+      "status": "implemented"
+    },
+    {
+      "name": "holding_anything",
+      "description": "The gripper holds some object.",
+      "kind": "robot_state",
+      "grounding": { "type": "dsl_expression", "expression": "holding() != \"\"", "requires_primitives": ["holding"], "requires_sensors": ["gripper"] },
+      "status": "implemented"
+    },
+    {
+      "name": "holding_{obj}",
+      "description": "The gripper holds an object of class {obj}.",
+      "params": [{ "name": "obj", "type": "object_name", "description": "Object class, lower-cased in the atom name." }],
+      "kind": "robot_state",
+      "grounding": { "type": "dsl_expression", "expression": "robot_map.name_match(holding(), \"{obj}\")", "requires_primitives": ["holding"], "requires_sensors": ["gripper"] },
+      "status": "implemented"
+    },
+    {
+      "name": "see_{obj}",
+      "description": "An object of class {obj} is visible right now.",
+      "params": [{ "name": "obj", "type": "object_name" }],
+      "kind": "perception",
+      "grounding": { "type": "dsl_expression", "expression": "see(\"{obj}\")", "requires_primitives": ["see"], "requires_sensors": ["object_detector"] },
+      "status": "implemented"
+    },
+    {
+      "name": "known_{obj}",
+      "description": "An object of class {obj} is in the robot's object memory.",
+      "params": [{ "name": "obj", "type": "object_name" }],
+      "kind": "world_fact",
+      "grounding": { "type": "dsl_expression", "expression": "known(\"{obj}\")", "requires_primitives": ["known"] },
+      "status": "implemented"
+    },
+    {
+      "name": "near_{obj}",
+      "description": "The robot is within 1.5 m of the nearest remembered object of class {obj}.",
+      "params": [{ "name": "obj", "type": "object_name" }],
+      "kind": "world_fact",
+      "grounding": { "type": "dsl_expression", "expression": "known(\"{obj}\") and distance_to(\"{obj}\") < 1.5", "requires_primitives": ["known", "distance_to"] },
+      "status": "implemented",
+      "notes": "The 1.5 m threshold is a proposal (about the interaction range); change it by bumping the dictionary version."
+    },
+    {
+      "name": "blocked_ahead",
+      "description": "An obstacle is closer than the stop distance straight ahead.",
+      "kind": "perception",
+      "grounding": { "type": "dsl_expression", "expression": "front() < 0.45", "requires_primitives": ["front"], "requires_sensors": ["depth_camera"] },
+      "status": "implemented",
+      "notes": "0.45 = robot_dsl.STOP_DIST."
+    },
+    {
+      "name": "collided",
+      "description": "The latest movement command ended because the base bumped into something.",
+      "kind": "robot_state",
+      "grounding": {
+        "type": "trace_field",
+        "expression": "event == \"primitive_end\" and primitive in (\"move_forward\", \"move_backward\", \"move_left\", \"move_right\") and result == false",
+        "requires_primitives": ["move_forward", "move_backward", "move_left", "move_right"]
+      },
+      "status": "implemented"
+    },
+    {
+      "name": "explored_all",
+      "description": "No reachable unexplored boundary is left on the robot's map.",
+      "kind": "world_fact",
+      "grounding": { "type": "derived_formula", "expression": "robot.next_frontier() is None", "requires_sensors": ["depth_camera"] },
+      "status": "planned",
+      "notes": "Needs the recorder to read the robot's map state; not exposed as a DSL sensor."
+    },
+    {
+      "name": "on_{obj}_{surface}",
+      "description": "An object of class {obj} rests on a surface of class {surface}.",
+      "params": [{ "name": "obj", "type": "object_name" }, { "name": "surface", "type": "object_name" }],
+      "kind": "world_fact",
+      "grounding": { "type": "derived_formula", "expression": "put_on(\"{surface}\") returned true while holding(\"{obj}\")" },
+      "status": "planned",
+      "notes": "Approximation from the put_on result. A real spatial-relation sensor does not exist."
+    },
+    {
+      "name": "powered_on_{obj}",
+      "description": "An object of class {obj} (TV, lamp, ...) is switched on.",
+      "params": [{ "name": "obj", "type": "object_name" }],
+      "kind": "world_fact",
+      "grounding": { "type": "sensor_reading", "expression": "object state 'on' of {obj}", "requires_sensors": ["object_detector"] },
+      "status": "missing_sensor",
+      "notes": "The detector reports class names only, no object state."
+    },
+    {
+      "name": "before_noon",
+      "description": "The local time of day is earlier than 12:00.",
+      "kind": "clock",
+      "grounding": { "type": "clock_comparison", "expression": "time_of_day(trace.header.time_of_day, step.t_s) < 12:00" },
+      "status": "planned",
+      "notes": "Source is the host's local clock, recorded in the trace header (time_of_day) and advanced by t_s. The robot ontology has no clock sensor; add one if the robot itself must read the time."
+    },
+    {
+      "name": "outside_allowed_area",
+      "description": "The robot's position lies outside the area a keep-in restriction allows.",
+      "kind": "derived",
+      "grounding": { "type": "derived_formula", "expression": "not inside(pose, environment.allowed_area)" },
+      "status": "planned",
+      "notes": "Needs boundary geometry from the environment ontology (openings, regions) and a keep-in restriction that names the area."
+    },
+    {
+      "name": "at_region_{region}",
+      "description": "The robot is inside the named region.",
+      "params": [{ "name": "region", "type": "region" }],
+      "kind": "derived",
+      "grounding": { "type": "derived_formula", "expression": "inside(pose, environment.region(\"{region}\"))" },
+      "status": "planned",
+      "notes": "Needs regions from the environment ontology."
+    }
+  ]
+}

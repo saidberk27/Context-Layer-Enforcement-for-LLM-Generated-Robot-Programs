@@ -1,0 +1,193 @@
+{
+  "schema_version": "0.1.0",
+  "id": "questions.seed",
+  "version": "0.1.0",
+  "questions": [
+    {
+      "id": "q_exit_boundaries",
+      "text": "Where are the exits (doors, open boundaries, windows) of the area the robot works in, and which of them must it never cross?",
+      "axis": "safety",
+      "required": true,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["never leaving the allowed area", "route planning"],
+      "extraction_hints": ["opening.door", "opening.window", "region.boundary"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_drop_offs",
+      "text": "Are there stairs, ledges or other drops the robot could fall from?",
+      "axis": "safety",
+      "required": true,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["avoiding falls", "route planning"],
+      "extraction_hints": ["hazard.drop_off", "floor.level_change"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_hazards",
+      "text": "Which objects or surfaces are fragile, hot, wet, sharp or otherwise hazardous to touch or knock over?",
+      "axis": "safety",
+      "required": false,
+      "answerable_by": ["sensor", "prior", "human"],
+      "needed_for": ["choosing how carefully to approach and handle objects"],
+      "extraction_hints": ["hazard.fragile", "hazard.hot", "hazard.liquid", "hazard.sharp"],
+      "if_unknown": "assume_prior"
+    },
+    {
+      "id": "q_people_pets",
+      "text": "Are people or pets present in the area, or likely to appear?",
+      "axis": "safety",
+      "required": false,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["yielding and keeping distance", "quiet and privacy rules"],
+      "extraction_hints": ["agent.person", "agent.pet"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_free_space_map",
+      "text": "Which parts of the area are free, which are blocked, and which have not been seen yet?",
+      "axis": "navigability",
+      "required": true,
+      "answerable_by": ["sensor"],
+      "needed_for": ["path planning", "collision avoidance"],
+      "extraction_hints": ["map.occupancy"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_floor_material",
+      "text": "What is the floor made of in each region?",
+      "axis": "navigability",
+      "required": false,
+      "answerable_by": ["sensor", "prior", "human"],
+      "needed_for": ["traction and safe speed", "driving noise", "whether the locomotion type can cross it"],
+      "extraction_hints": ["floor.material"],
+      "if_unknown": "assume_prior"
+    },
+    {
+      "id": "q_level_changes",
+      "text": "Are there thresholds, steps, ramps or edges of rugs on the floor, and how high or steep are they?",
+      "axis": "navigability",
+      "required": true,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["deciding whether the robot's locomotion can cross", "safe speed"],
+      "extraction_hints": ["floor.level_change"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_passages",
+      "text": "Which openings can the robot pass through: how wide are they, and are they open, closed or locked?",
+      "axis": "navigability",
+      "required": true,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["route planning", "knowing which regions are reachable"],
+      "extraction_hints": ["opening.door", "opening.width", "opening.state"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_lighting",
+      "text": "Is each region lit well enough for the camera to be trusted, and can the lights be controlled?",
+      "axis": "perception",
+      "required": false,
+      "answerable_by": ["sensor"],
+      "needed_for": ["trusting camera-based detections", "deciding whether to switch a light on"],
+      "extraction_hints": ["light.level"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_blind_spots",
+      "text": "Are there glass, mirrors, shiny or featureless surfaces that the sensors may misread?",
+      "axis": "perception",
+      "required": false,
+      "answerable_by": ["sensor", "prior", "human"],
+      "needed_for": ["trusting depth readings", "avoiding obstacles the sensors cannot see"],
+      "extraction_hints": ["surface.glass", "surface.mirror", "surface.reflective"],
+      "if_unknown": "assume_prior"
+    },
+    {
+      "id": "q_objects",
+      "text": "Which objects are where (class, position, height)?",
+      "axis": "task_semantics",
+      "required": true,
+      "answerable_by": ["sensor"],
+      "needed_for": ["resolving commands that name objects", "manipulation planning"],
+      "extraction_hints": ["object.instance"],
+      "if_unknown": "observe"
+    },
+    {
+      "id": "q_affordances",
+      "text": "Which objects can be moved, opened, switched on or off, or used as a surface to put things on?",
+      "axis": "task_semantics",
+      "required": false,
+      "answerable_by": ["sensor", "prior"],
+      "needed_for": ["knowing what an object allows the robot to do"],
+      "extraction_hints": ["object.affordance", "object.state"],
+      "if_unknown": "assume_prior"
+    },
+    {
+      "id": "q_regions",
+      "text": "What are the rooms or zones, what are they called, and what are they used for?",
+      "axis": "task_semantics",
+      "required": false,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["resolving room names in commands", "scoping restrictions to rooms"],
+      "extraction_hints": ["region.name", "region.use"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_home_pose",
+      "text": "Where does the robot start, where should it return to, and where does it charge or park?",
+      "axis": "task_semantics",
+      "required": false,
+      "answerable_by": ["human", "sensor"],
+      "needed_for": ["returning home", "re-localising in later runs"],
+      "extraction_hints": ["pose.start", "pose.dock"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_quiet_rules",
+      "text": "Are there quiet hours or places where noisy actions (driving, moving objects, appliances) are not allowed?",
+      "axis": "social",
+      "required": false,
+      "answerable_by": ["human"],
+      "needed_for": ["when and where noisy actions are allowed"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_off_limits",
+      "text": "Are any objects, zones or rooms off-limits or private?",
+      "axis": "social",
+      "required": false,
+      "answerable_by": ["human"],
+      "needed_for": ["objects and zones that must not be touched or entered"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_preferences",
+      "text": "Does the household prefer particular ways of doing things that make no functional difference (which cloth, which spot, which order)?",
+      "axis": "social",
+      "required": false,
+      "answerable_by": ["human"],
+      "needed_for": ["choices that matter to people although they do not change the result"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_schedule",
+      "text": "Are there times of day when actions are restricted, or routines the robot should know about?",
+      "axis": "temporal",
+      "required": false,
+      "answerable_by": ["human"],
+      "needed_for": ["time windows in which actions are restricted", "routines"],
+      "if_unknown": "ask_human"
+    },
+    {
+      "id": "q_staleness",
+      "text": "Which of the robot's facts about this place may have changed since they were observed, and how often should they be re-checked?",
+      "axis": "temporal",
+      "required": false,
+      "answerable_by": ["sensor", "human"],
+      "needed_for": ["deciding what to re-check before relying on it"],
+      "extraction_hints": ["object.last_seen"],
+      "if_unknown": "observe"
+    }
+  ]
+}
