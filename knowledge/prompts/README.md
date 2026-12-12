@@ -17,6 +17,10 @@ Files read with `<let src=...>` are resolved relative to the `.poml` file.
 | `extractor.poml` | once per camera frame, vision-capable model | `robot/robot.json` | `frame` {id, image_path, pose{x,y,heading_deg,pitch_deg}}, `detections` [{label, bearing_deg, range_m, height_m}], `map_text`, `wanted` [feature names] | JSON array of observations; harness adds ids, timestamps, extractor info and the frame as evidence |
 | `answerer.poml` | once per environment, after extraction | `robot/robot.json`, `environment/questions/seed.json` | `observations`, `priors`, `decisions` (see below) | JSON array of answers, one per question |
 
+A fourth prompt, `ltlf.poml`, is used by `tools/approve.py --suggest`. Context: `prompt`, `program`,
+`explanation` [lines], `objects` (text), `atoms` [{name, description, status}], `decisions`
+[{id, kind, statement_en}]. Output: `{clauses: [{id, role, nl, formula}], missing_atoms, notes}`.
+
 ## Context the answerer expects (flat, pre-formatted)
 
 POML templates are kept simple on purpose, so the caller flattens the data:

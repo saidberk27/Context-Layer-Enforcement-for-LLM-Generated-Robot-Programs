@@ -33,7 +33,7 @@
     },
     "ltlf_clauses": {
       "type": "array",
-      "minItems": 1,
+      "description": "At least one clause is required once the record is approved; a rejected or draft record may have none.",
       "items": { "$ref": "common.schema.json#/$defs/ltlf_clause" }
     },
     "template": {
@@ -152,6 +152,10 @@
     {
       "if": { "properties": { "status": { "enum": ["approved", "rejected"] } }, "required": ["status"] },
       "then": { "required": ["approval"] }
+    },
+    {
+      "if": { "properties": { "status": { "const": "approved" } }, "required": ["status"] },
+      "then": { "properties": { "ltlf_clauses": { "minItems": 1 } } }
     },
     {
       "if": { "properties": { "approval": { "properties": { "edited": { "const": true } }, "required": ["edited"] } }, "required": ["approval"] },

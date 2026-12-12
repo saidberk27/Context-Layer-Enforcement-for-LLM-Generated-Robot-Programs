@@ -21,6 +21,8 @@ A trace always contains at least one step.
 | release | `p R q` | dual of `U` |
 
 Always parenthesise binary sub-formulas: `G (before_noon -> !tv_on)`. Do not rely on operator precedence.
+The reference evaluator (`tools/ltlf_eval.py`) parses, tightest first: `! X WX F G`, then `U R` (right-associative),
+then `&`, then `|`, then `->` `<->` (right-associative).
 
 ## Atoms
 

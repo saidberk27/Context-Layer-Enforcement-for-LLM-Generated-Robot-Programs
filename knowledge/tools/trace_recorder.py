@@ -94,6 +94,7 @@ class TraceRecorder:
         self.last_sense = 0.0
         self.closed = False
         self.f = None
+        self.meta_fn = None          # outcome -> dict, written next to the trace as run-<time>.meta.json
         self.path = TRACE_DIR / f"{self.run_id}.jsonl"
         self.atoms = self._concrete_atoms(program_objects(runner.tree))
 
@@ -188,6 +189,10 @@ class TraceRecorder:
             self._write({"type": "end", "steps": self.i, "outcome": outcome, "finished_at": _iso_now()})
             self.f.close()
             self.closed = True
+            if self.meta_fn:
+                meta = self.meta_fn(outcome)
+                self.path.with_suffix(".meta.json").write_text(
+                    json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
             print(f"trace recorder: wrote {self.path}")
         except Exception as e:
             self._fail("finish", e)
@@ -195,17 +200,27 @@ class TraceRecorder:
 
 class RecordingRunner(robot_dsl.ProgramRunner):
     atoms_doc = None      # set by install()
+    panel = None          # the AIPanel, set by install(): source of prompt / generator info
 
     def __init__(self, text, robot):
         super().__init__(text, robot)         # may raise ProgramError: invalid programs leave no trace
         self._stack = []
+        self._text = text
         self.rec = None
         try:
             self.rec = TraceRecorder(self, RecordingRunner.atoms_doc)
+            self.rec.meta_fn = self._meta
             self.rec.start()
         except Exception as e:
             print(f"trace recorder: disabled ({type(e).__name__}: {e})")
             self.rec = None
+
+    def _meta(self, outcome):
+        panel = RecordingRunner.panel
+        return {"run_id": self.rec.run_id, "created_at": _iso_now(), "outcome": outcome,
+                "prompt": getattr(panel, "_prompt", ""), "program": self._text,
+                "source": getattr(panel, "source", ""), "gen_info": getattr(panel, "gen_info", ""),
+                "notes": list(self.notes), "error": self.error}
 
     def _call(self, n, env):
         name = n.func.id
@@ -240,5 +255,6 @@ def install(ai=None):
     """Make AI mode record traces. Call once, before the first program runs."""
     import ai_control
     RecordingRunner.atoms_doc = json.loads(ATOMS_PATH.read_text(encoding="utf-8"))
+    RecordingRunner.panel = ai
     ai_control.ProgramRunner = RecordingRunner
     print(f"trace recorder on: traces go to {TRACE_DIR}")

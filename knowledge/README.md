@@ -111,8 +111,11 @@ that uses a not yet implemented atom) do not fail the run.
 * Written but never run: everything. The POML prompts have not been rendered or sent to a model.
 * Also written (never run): trace recorder (`tools/trace_recorder.py`, opt-in via `KNOWLEDGE_TRACE`, three lines
   added to `walk_house.py`) and the agent harness (`tools/run_agents.py`).
-* Next: human approval flow that turns a `run-*.jsonl` trace into a `record`; LTLf evaluation of traces;
-  vision call for the extractor; prompt tests with a real model.
+* Also written (never run): LTLf evaluator with a selftest (`tools/ltlf_eval.py`), approval tool
+  (`tools/approve.py`), LTLf proposer prompt (`prompts/ltlf.poml`).
+* Next: vision call for the extractor; prompt tests with a real model; atoms for object states the safety
+  scenarios need (open / on / contents) and a decision whether the checker may use simulator ground truth for
+  them (an 'oracle' observer) while the robot itself may not.
 
 ## Building the robot ontology
 
@@ -136,8 +139,24 @@ off after any internal error. WSL does not inherit Windows variables unless list
 $env:KNOWLEDGE_TRACE = "1"; $env:WSLENV = "KNOWLEDGE_TRACE"; .\run_walk_house.bat
 ```
 
-A `run-*` trace has no record yet (`validate.py` warns about that); the approval flow that creates the record
-is not written.
+Next to each trace the recorder writes `run-<time>.meta.json` (prompt, program, generator info, robot notes),
+which the approval tool reads. A trace without a record makes `validate.py` warn.
+
+## Approving runs (prompt + program + LTLf)
+
+```bash
+python knowledge/tools/ltlf_eval.py --selftest          # checks the LTLf evaluator itself
+python knowledge/tools/approve.py list                  # runs that have no record yet
+python knowledge/tools/approve.py review run-20261212T120000-123 --by YOUR_NAME --suggest
+```
+
+`review` shows the prompt, program and its plain-language meaning, takes LTLf clauses (typed by you, or proposed
+by the LLM with `--suggest` through `prompts/ltlf.poml`), checks every atom against the dictionary, evaluates the
+clauses and every active restriction on the recorded trace, and asks you to approve or reject. The result is
+`runtime/records/rec-<time>.json`. Rejected and edited records keep the model's original. `--program-file`
+replaces the program with a corrected one. A hard restriction violated by the run needs a typed `yes` to approve.
+Formulas over atoms the trace did not record (an object that is not named in the program) come out
+`undetermined`, not `violated`.
 
 ## Running the agents
 

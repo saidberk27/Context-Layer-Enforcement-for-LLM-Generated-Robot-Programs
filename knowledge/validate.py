@@ -424,8 +424,11 @@ def check_trace(store, path, docs):
                 if lookup_atom(index, name) is None:
                     store.error(path, f"step {s.get('i')}: atom '{name}' is not in the atom dictionary")
                     break
-    if header.get("record_id") and header["record_id"] not in store.by_id:
-        store.warn(path, f"no record '{header['record_id']}' found for this trace")
+    linked = {Path(d.get("execution", {}).get("trace", {}).get("path", "")).stem
+              for schema, _p, d in store.single if schema == "record"}
+    if header.get("record_id") and header["record_id"] not in store.by_id and header["record_id"] not in linked:
+        store.warn(path, f"no record found for this trace ('{header['record_id']}'): "
+                         f"review it with tools/approve.py")
 
 
 def run_cross():

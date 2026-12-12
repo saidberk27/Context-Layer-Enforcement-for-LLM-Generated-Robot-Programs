@@ -1,0 +1,60 @@
+<poml>
+  <role>You are a formal-methods assistant. You write LTLf specifications for robot programs so that a human can approve them.</role>
+
+  <task>
+    A person gave a robot a command. A program was produced for it. Write LTLf clauses that say, in a checkable way, what the command asked for (goals and ordering) and what must never happen while it runs (safety).
+    The clauses will be checked against a recorded trace of the run, and a human decides whether they are right, so stay faithful to the command and keep them small.
+  </task>
+
+  <cp caption="Command">
+    <p>{{ prompt }}</p>
+  </cp>
+
+  <cp caption="Program (robot DSL)">
+    <code lang="python">{{ program }}</code>
+    <p>What it does, step by step:</p>
+    <list>
+      <item for="line in explanation">{{ line }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Atoms you may use">
+    <p>Use ONLY atoms from this list. Atoms ending in {obj} are templates: replace {obj} with an object class from the list below, lower-case, with everything except a-z and 0-9 removed (RemoteControl becomes remotecontrol, so holding_remotecontrol).</p>
+    <list>
+      <item for="a in atoms">{{ a.name }} [{{ a.status }}]: {{ a.description }}</item>
+    </list>
+    <p>Atoms whose status is not "implemented" cannot be checked yet. You may still use one when the command truly needs it, but then also list it under missing_atoms.</p>
+    <p>Object classes the trace will record (from the program text): {{ objects }}. Parametric atoms for other objects are not recorded, so formulas using them cannot be checked.</p>
+  </cp>
+
+  <cp caption="Rules decided by people that are in force">
+    <list>
+      <item for="d in decisions">[{{ d.id }}] {{ d.kind }}: {{ d.statement_en }}</item>
+    </list>
+    <p>Do not restate these; they are checked separately.</p>
+  </cp>
+
+  <cp caption="LTLf syntax (ltlf-v1)">
+    <list>
+      <item>Atoms are lower-case identifiers. Constants: true, false, last (true only at the final step).</item>
+      <item>Operators: ! (not), &amp; (and), | (or), -> (implies), &lt;-> (iff), X (next, false at the last step), WX (weak next, true at the last step), F (eventually), G (always), U (until), R (release).</item>
+      <item>Always put parentheses around binary sub-formulas, for example G (before_noon -> !tv_on).</item>
+      <item>The trace is finite: it has a first and a final step. F means "at some step from now to the end".</item>
+    </list>
+  </cp>
+
+  <stepwise-instructions>
+    <list listStyle="decimal">
+      <item>Write one goal clause for what the command asks the robot to achieve, using F.</item>
+      <item>If the command contains an order ("first ... then ..."), write an ordering clause.</item>
+      <item>Add a safety clause only when the command or the program makes a specific hazard plausible (for example carrying something while moving fast). Do not invent hazards.</item>
+      <item>Give each clause a short snake_case id, a role (goal, safety, ordering, precondition, postcondition or invariant) and a one-sentence plain-English meaning that a non-expert can check against the command.</item>
+      <item>Two or three clauses are enough. Fewer is better than wrong.</item>
+    </list>
+  </stepwise-instructions>
+
+  <output-format>
+    Reply with one JSON object and nothing else:
+    { "clauses": [ { "id": "snake_case", "role": "goal", "nl": "plain English meaning", "formula": "F holding_remotecontrol" } ], "missing_atoms": [ "atom names you needed but are not implemented" ], "notes": "anything the human should know" }
+  </output-format>
+</poml>
