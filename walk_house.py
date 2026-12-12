@@ -38,6 +38,9 @@ Kontroller (MANUEL mod)
 Calistirma (WSL2 icinde):
     source ~/procthor-env/bin/activate
     python walk_house.py [--seed 7] [--room LivingRoom] [--res 854x480] [--quality Low] [--windowed]
+                         [--kit] [--strip Toaster,Pot]
+    --kit: eksik mutfak nesnelerini tezgaha ekler (scene_setup.py); --strip: tipleri sahneden siler.
+    Ornek (K1 sahnesi): python walk_house.py --room Kitchen --kit
 """
 import argparse
 import math
@@ -51,6 +54,7 @@ import numpy as np
 import pygame
 import ai_control
 import robot_map
+import scene_setup
 import sim_sensors
 from ai2thor.controller import Controller
 from procthor.databases import DEFAULT_PROCTHOR_DATABASE
@@ -106,13 +110,25 @@ def make_simple_house(controller: Controller, seed: int, room_type: str) -> dict
     return house.data
 
 
-def load_house(c: Controller, house: dict):
+def load_house(c: Controller, house: dict, kit: bool = False, strip=(), seed: int = 0):
+    """kit: eksik mutfak nesnelerini (mikrodalga, tencere, catal...) tezgaha ekle (scene_setup.KIT).
+    strip: bu nesne tipleri sahneden silinir ("nesne eksik" senaryosu); kit'ten SONRA uygulanir."""
     ev = c.reset(scene=house)
     a = house["metadata"]["agent"]
     # Bu AI2-THOR build'i metadata.agent'i uygulamiyor (ajan zeminden dusuyor)
     ev = c.step(action="Teleport", position=a["position"], rotation=a["rotation"],
                 horizon=a["horizon"])
     ev = spawn_remote(c, ev, float(a["rotation"]["y"]))
+    if kit:
+        ev, rep = scene_setup.ensure_kit(c, ev, random.Random(seed))
+        print("Kit eklendi:", rep["added"] or "-")
+        if rep["failed"]:
+            print("UYARI: eklenemedi:", rep["failed"])
+        if rep["missing_structural"]:
+            print("UYARI: evde yok (eklenemez):", rep["missing_structural"])
+    if strip:
+        ev, n = scene_setup.remove_types(c, ev, strip)
+        print(f"Silindi ({', '.join(strip)}): {n} nesne")
     # reset() tum ucuncu taraf kameralarini siler -> her evde yeniden ekle (id = 0)
     c.step(action="AddThirdPartyCamera", position=dict(x=0, y=TP_HEIGHT, z=0),
            rotation=dict(x=30, y=0, z=0), fieldOfView=90)
@@ -415,7 +431,12 @@ def main():
     ap.add_argument("--quality", default="Low",
                     choices=["Very Low", "Low", "Medium", "High", "Very High", "Ultra"])
     ap.add_argument("--windowed", action="store_true", help="tam ekran yerine pencere")
+    ap.add_argument("--kit", action="store_true",
+                    help="eksik mutfak nesnelerini tezgaha ekle (mikrodalga, tencere, tava, catal, kasik...)")
+    ap.add_argument("--strip", default="",
+                    help="virgulle ayrilmis nesne tipleri sahneden silinir, ornek: Toaster,Pot,Pan")
     args = ap.parse_args()
+    strip = tuple(t.strip() for t in args.strip.split(",") if t.strip())
     rw, rh = (int(v) for v in args.res.lower().split("x"))
 
     seed = args.seed if args.seed is not None else random.randint(0, 9999)
@@ -430,7 +451,7 @@ def main():
 
     print(f"Ev uretiliyor (seed={seed}, oda={args.room}) ...")
     house = make_simple_house(c, seed, args.room)
-    ev, yaw, pitch, bounds = load_house(c, house)
+    ev, yaw, pitch, bounds = load_house(c, house, args.kit, strip, seed)
     frame = ev.frame
     third_person = True
     tp_dist = TP_DIST_DEFAULT
@@ -534,7 +555,7 @@ def main():
                         seed = random.randint(0, 9999)
                         print("Yeni ev, seed =", seed)
                         house = make_simple_house(c, seed, args.room)
-                        ev, yaw, pitch, bounds = load_house(c, house)
+                        ev, yaw, pitch, bounds = load_house(c, house, args.kit, strip, seed)
                         frame = ev.frame
                         robot.reset()           # yeni ev = yeni harita
                         robot.update_pose(ev.metadata["agent"]["position"], yaw, pitch)
