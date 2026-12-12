@@ -26,7 +26,7 @@ POML templates are kept simple on purpose, so the caller flattens the data:
   (drafts must never reach the model). Include inherited properties in `properties_text`.
 * `decisions`: [{id, kind, statement_en, rationale_en, applies_to_text}], only decisions with status `active`.
 
-## Harness duties (not done by the model)
+## Harness duties (not done by the model; implemented in `tools/run_agents.py` except the vision call)
 
 Add `schema_version`, ids, timestamps, `extractor` / `answered_by`; validate the reply with
 `validate.py` (`env_observation` lines, `env_answer` documents); reject answers whose `evidence` refs do not
