@@ -86,22 +86,30 @@ trace monitor. A restriction is **enforceable** only if every atom it uses is `i
 
 ```bash
 pip install "jsonschema>=4.18"
-python knowledge/validate.py --schemas
-python knowledge/validate.py record knowledge/runtime/records/<file>.json
-python knowledge/validate.py trace knowledge/runtime/traces/<file>.jsonl
+python knowledge/tools/build_robot.py     # once, in the WSL venv: creates knowledge/robot/robot.json
+python knowledge/validate.py --all        # every schema, every data file, then the cross-file checks
 ```
 
-`validate.py` also checks every LTLf object: balanced parentheses and `atoms` equals the atoms used in
-`formula`. Cross-file checks (atoms exist in the dictionary, refs resolve, hashes match) are not written yet.
+`--all` fails with "unresolved reference to robot.procthor-sim" until `build_robot.py` has produced
+`robot/robot.json`. Single files: `python knowledge/validate.py <schema> <file>`; only the cross-file
+checks: `--cross`.
+
+`validate.py` checks: every document against its schema; every LTLf object (balanced parentheses, `atoms`
+equals the atoms used in `formula`); refs resolve and pinned hashes still match; atoms used by records,
+restrictions and traces exist in their dictionary (and a restriction's `grounding_status` matches the atoms'
+status); trace shape (header first, steps numbered 0..n-1, end count, non-decreasing `t_s`); template slots;
+prior parents; question ids; `dsl.md` still matches the hash in `robot.json`. Warnings (for example a clause
+that uses a not yet implemented atom) do not fail the run.
 
 ## Status
 
-* Done: format (schemas), LTLf syntax, robot ontology generator (written, not yet run), core atom dictionary
+* Done: format (schemas), LTLf syntax, robot ontology generator, core atom dictionary
   (`runtime/atoms/atoms.core.json`), seed question bank (`environment/questions/seed.json`, 20 questions),
-  draft priors for floors and openings (`environment/priors/`, all `draft`), examples.
-* None of the data files has been validated yet: run `validate.py` on them.
-* Next: trace recorder (hooks into the ProgramRunner loop), POML prompts for designer / extractor / answerer,
-  cross-file checks (refs resolve, atoms exist in the dictionary, hashes match).
+  draft priors for floors and openings (`environment/priors/`, all `draft`), examples, POML prompts
+  (`prompts/`), cross-file checks.
+* Written but never run: everything. The POML prompts have not been rendered or sent to a model.
+* Next: trace recorder (hooks into the ProgramRunner loop), harness that flattens the data for the prompts
+  and validates the model's replies.
 
 ## Building the robot ontology
 

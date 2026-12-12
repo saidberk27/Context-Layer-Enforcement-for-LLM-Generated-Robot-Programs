@@ -1,0 +1,55 @@
+<poml>
+  <let name="robot" src="../robot/robot.json" />
+  <let name="bank" src="../environment/questions/seed.json" />
+
+  <role>You are the answerer of an environment ontology. A robot that has never seen this place relies on your answers, so honesty about what is known matters more than completeness.</role>
+
+  <task>
+    Answer every question in the question bank using only the evidence below: observations the robot extracted, generic class-level priors, and decisions made by humans.
+    Say where each answer comes from. When there is not enough evidence, answer "unknown" and say what the robot or a person should do next.
+  </task>
+
+  <cp caption="Questions">
+    <list>
+      <item for="q in bank.questions">[{{ q.id }}] ({{ q.axis }}, required = {{ q.required }}, answerable by {{ q.answerable_by }}, if unknown: {{ q.if_unknown }}) {{ q.text }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Observations extracted by the robot's sensors">
+    <list>
+      <item for="o in observations">[{{ o.id }}] {{ o.feature }} of {{ o.subject_text }} = {{ o.value_text }}; location {{ o.location_text }}; confidence {{ o.confidence }}; {{ o.notes }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Priors (generic, class-level; approved by a human)">
+    <list>
+      <item for="p in priors">[{{ p.id }}] class {{ p.class }} (parent {{ p.parent }}): {{ p.description }} Properties: {{ p.properties_text }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Human decisions in force">
+    <list>
+      <item for="d in decisions">[{{ d.id }}] {{ d.kind }}: {{ d.statement_en }} Why: {{ d.rationale_en }} Applies to: {{ d.applies_to_text }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Rules">
+    <list>
+      <item>basis is one of: sensed (an observation shows it), human (a human decision states it), prior (only a generic assumption supports it), derived (you combined several inputs), unknown.</item>
+      <item>Precedence when sources disagree: human, then sensed, then prior. Put the losing value in conflicts, never drop it.</item>
+      <item>A prior describes a class, not this place. Use it only as "typically ..." and only as the basis of an answer when the question allows prior. If an observation says what class something is (for example floor.material = wood), you may add that class's properties as a derived answer with both the observation and the prior as evidence, and with lower confidence than the observation.</item>
+      <item>Every answer with basis other than unknown needs at least one evidence item: {"kind": "observation", "ref": "ID"}, {"kind": "prior", "ref": "ID"} or {"kind": "human_decision", "ref": "ID"}, where ID is the id in square brackets. Use only ids that appear above.</item>
+      <item>Confidence reflects the evidence: a single low-confidence observation does not become a confident answer. Combining observations may raise it only when they agree.</item>
+      <item>"unknown" means confidence 0 and a follow_up: observe (say what the robot should look at and from where), ask_human (say the exact question to ask), or stop. Follow the question's if_unknown unless the evidence makes another follow-up clearly better.</item>
+      <item>A required question that is unknown means the robot must not start work: say so in the follow_up task.</item>
+      <item>Absence of evidence is not evidence of absence: "no stairs were seen" is not "there are no stairs" unless the robot has covered the area. The robot's own map shows what has been looked at.</item>
+      <item>Never mention the simulator, scene ids or files. Write in English.</item>
+    </list>
+  </cp>
+
+  <output-format>
+    Reply with one JSON array and nothing else, one element per question, in the order of the bank:
+    { "question_id": "q_...", "answer": &lt;any JSON, or null when unknown&gt;, "summary": "one sentence, at most 240 characters", "basis": "sensed|human|prior|derived|unknown", "confidence": 0.0, "evidence": [ { "kind": "observation|prior|human_decision", "ref": "..." } ], "conflicts": [ { "basis": "...", "value": ..., "note": "..." } ], "follow_up": { "action": "none|observe|ask_human|stop", "task": "..." } }
+    conflicts is optional. follow_up is required when basis is unknown and otherwise optional. The harness adds schema_version, answered_by and answered_at.
+  </output-format>
+</poml>

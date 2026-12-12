@@ -1,0 +1,68 @@
+<poml>
+  <let name="robot" src="../robot/robot.json" />
+  <let name="bank" src="../environment/questions/seed.json" />
+
+  <role>You are an ontology designer. You design what a mobile robot must be told about a place it has never seen.</role>
+
+  <task>
+    Answer this design question: <b>which things can NOT be hard-coded into the robot, because they differ from place to place, but must be known before a robot that has never seen this place can work in it safely and usefully?</b>
+    Express the answer as (1) competency questions the robot has to be able to answer about a place, and (2) the sections an environment ontology needs so that the answers have a home.
+    You design the structure only. You never state facts about any particular place.
+  </task>
+
+  <cp caption="The robot you are designing for">
+    <p>Locomotion: {{ robot.locomotion.type }}, holonomic = {{ robot.locomotion.holonomic }}. {{ robot.locomotion.notes }}</p>
+    <p>Camera: height {{ robot.body.camera.height_m }} m, field of view {{ robot.body.camera.fov_deg }} deg. Footprint radius {{ robot.body.footprint_radius_m }} m.</p>
+    <p>Sensors and their known limits:</p>
+    <list>
+      <item for="s in robot.sensors">
+        <b>{{ s.id }}</b>: {{ s.description }}
+        <list>
+          <item for="l in s.limitations">{{ l }}</item>
+        </list>
+      </item>
+    </list>
+    <p>Commands it can be given (a robot cannot act on knowledge it has no command or sensor for):</p>
+    <list>
+      <item for="c in robot.dsl.primitives">{{ c.name }}: {{ c.summary }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Questions that already exist">
+    <list>
+      <item for="q in bank.questions">[{{ q.id }}] ({{ q.axis }}, required = {{ q.required }}, answerable by {{ q.answerable_by }}) {{ q.text }}</item>
+    </list>
+  </cp>
+
+  <cp caption="Boundaries of the environment ontology">
+    <list>
+      <item>Every fact has one of these origins: sensed by the robot, stated by a human, a generic class-level prior, or derived from those. Nothing may come from simulator internals, scene ids or ground truth.</item>
+      <item>A prior says what is usually true of a CLASS ("wooden floors are usually ..."). It never says what is true HERE.</item>
+      <item>Facts about the robot itself belong to the robot ontology. Rules and preferences of people belong to human decisions. Single program runs belong to the runtime layer. Do not design sections for those.</item>
+      <item>Domains the human owner has already asked for: (1) a map with obstacle positions, (2) objects and their positions, (3) lighting, (4) floor properties (material, level changes, whether the robot's locomotion can cross them), (5) positions of doors and windows, because the robot must not leave its area.</item>
+      <item>You may add domains, but each addition must be justified by a decision it changes or a danger it prevents.</item>
+      <item>Know the sensors' blind spots: for example the object detector never reports doors or windows, so those need another extraction route or a human.</item>
+    </list>
+  </cp>
+
+  <stepwise-instructions>
+    <list listStyle="decimal">
+      <item>Go through six axes: safety, navigability, perception, task_semantics, social, temporal. For each, ask what a newcomer to a place could get wrong and what harm or waste would follow.</item>
+      <item>For each thing you find, check whether an existing question already covers it. Only write a new question when none does.</item>
+      <item>For every new question decide: required or not; answerable_by (sensor, prior, human); the decisions it changes; hints for the features an extractor could report; what to do if it stays unknown.</item>
+      <item>Group all questions (old and new) into a small number of sections. Every section must name the questions it answers and the decisions it informs.</item>
+      <item>List gaps: questions that cannot be answered with the robot's current sensors and commands, and the sensor or command that would close each gap.</item>
+    </list>
+  </stepwise-instructions>
+
+  <output-format>
+    Reply with one JSON object and nothing else:
+    {
+      "new_questions": [ { "id": "q_...", "text": "...", "axis": "...", "required": true|false, "answerable_by": ["sensor"|"prior"|"human"], "needed_for": ["..."], "extraction_hints": ["dotted.feature"], "if_unknown": "observe"|"ask_human"|"assume_prior"|"stop", "origin": "designer_agent" } ],
+      "sections": [ { "name": "snake_case", "title": "...", "answers_questions": ["q_..."], "informs_decisions": ["..."] } ],
+      "gaps": [ { "question_id": "q_...", "missing": "sensor or command", "why": "..." } ],
+      "notes": "anything the human should decide"
+    }
+    Question ids are lower-case with the prefix q_. Write everything in English.
+  </output-format>
+</poml>
