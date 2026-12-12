@@ -1,223 +1,241 @@
-"""AI modu: prompt kutusu, prompt -> program uretimi ve programi robotta calistirma.
+"""AI modu: prompt -> (LLM) robot programi -> insan-okur talimatlar -> robotta calistirma.
 
 Akis
-    prompt (kutuya yazilir)  --generate_program()-->  program metni  --ProgramRunner-->  robot hareketi
+    prompt + robot_baglami --llm_generate()--> program KODU --compile_program()--> AST
+        AST --explain_program()-->  talimat listesi (sag ustteki kutu, canli takip)
+        AST --ProgramRunner-->      kare kare niyet --> walk_house ana dongusu --> robot
 
-Program dili (guvenli: eval/exec YOK; metin ast ile dogrulanir, sadece asagidakilere izin verilir):
-    move_forward(m)  move_backward(m)  move_left(m)  move_right(m)     # metre
-    turn_left(deg)   turn_right(deg)   look_up(deg)   look_down(deg)    # derece
-    interact()       # nisangahtaki nesneyi al / koy / ac-kapat (F tusu gibi)
-    drop()           # eldekini birak (G tusu gibi)
-    wait(sn)
-    for _ in range(n):   # n <= 100, en fazla 3 ic ice
-        ...
+Robot simulasyon hakkinda hicbir sey bilmez (robot_map.py): LLM'e verilen baglam, robotun KENDI
+sensorleriyle cikardigi harita + nesne hafizasidir (describe_robot). DSL ve yorumlayici robot_dsl.py'dedir;
+program calisirken sensorleri okuyup karar verebilir (while front() > 1: ...), haritada gezinebilir
+(goto, explore, find...). Ekranda gosterilen talimatlar LLM'den DEGIL, koddan (AST) turetilir.
 
-Calistirma modeli: ProgramRunner bir "niyet" (intent) uretecidir. Ana dongu her karede step() cagirir,
-donen sozlugu klavye girdisi gibi uygular:
-    {"moves": [(ai2thor_action, metre)], "yaw": derece, "pitch": derece, "interact": "primary"|"drop"}
-Ana dongu hareket engellendiyse step({"blocked": True}) ile bildirir.
-
-Prompt -> program uretimi su an KURAL TABANLI (Turkce/Ingilizce basit komutlar). Serbest metin icin
-generate_program() icine bir LLM cagrisi baglanacak; cikti ayni program dilinde olmak zorunda.
+Kod uretimi (AIPanel.submit):
+    '/' ile baslayan prompt  -> ham program (ornek: /move_forward(1); turn_right(90))
+    .env'de CLINE_API_KEY var -> LLM (arka plan thread'i; gecersiz kodda hata mesajiyla onarim denemesi)
+    yoksa / LLM hata verirse  -> kural tabanli ayristirici (basit Turkce/Ingilizce komutlar)
 """
-import ast
+import math
 import re
+import textwrap
+import threading
 import time
+from collections import namedtuple
 
+import numpy as np
 import pygame
 
-AI_MOVE_STEP = 0.10       # metre / kare
-AI_TURN_STEP = 4.0        # derece / kare
-MAX_LOOP = 100            # range(n) icin en buyuk n
-MAX_NESTING = 3           # ic ice for sayisi
-STATEMENT_BUDGET = 5000   # bir programda calistirilabilecek en fazla ifade sayisi
-MAX_ARG = 1000
+import llm_client
+import robot_map
+from robot_dsl import (ProgramError, ProgramRunner, compile_program, explain_program,
+                       fmt_num as _fmt)
 
-OPPOSITE = {"MoveAhead": "MoveBack", "MoveBack": "MoveAhead",
-            "MoveLeft": "MoveRight", "MoveRight": "MoveLeft"}
-
-
-class ProgramError(Exception):
-    pass
+LLM_MAX_REPAIR = 2        # gecersiz kodda LLM'e kac kez duzeltme yaptirilir
 
 
 # --------------------------------------------------------------------------------------
-# Robot komutlari (uretecler: her yield = bir kare)
+# Prompt -> program: LLM (Cline API)
 # --------------------------------------------------------------------------------------
-def _move(action):
-    def prim(meters):
-        act, remaining = action, float(meters)
-        if remaining < 0:
-            act, remaining = OPPOSITE[action], -remaining
-        while remaining > 1e-6:
-            step = min(AI_MOVE_STEP, remaining)
-            fb = yield {"moves": [(act, step)]}
-            if fb and fb.get("blocked"):
-                return "engel var, hareket durdu"
-            remaining -= step
-    return prim
+LLM_SYSTEM = """You control a mobile robot with a camera. The robot knows NOTHING about its world except \
+what it has sensed and mapped by itself (given to you as "Robot context" with each command). Convert the \
+user's command (usually Turkish) into a program in the robot DSL below.
+
+OUTPUT ONLY THE PROGRAM CODE. No prose, no explanations, no markdown fences. Short # comments are allowed.
+
+COORDINATES (the robot's own map frame, meters): start position = (0, 0); +y = the robot's initial heading, \
++x = initial right. heading() is in degrees: 0 = initial heading, positive = clockwise (to the right). \
+Relative angles: positive = right, negative = left.
+
+DSL = a small safe Python subset: numbers, True/False, "strings" (object names), variables, + - * / // %, \
+comparisons, and/or/not, if/elif/else, while, for i in range(a[,b[,c]]), break, continue, \
+def f(a, b): ... return x (top level only). No lists/tuples/dicts, attributes, imports, print, lambda. \
+Do not use a function name below as a variable name.
+
+ACTIONS (those marked ->bool return False on failure):
+  move_forward(m) move_backward(m) move_left(m) move_right(m)   # meters ->bool (False = bumped); left/right strafe
+  turn_left(deg) turn_right(deg)                                # rotate in place
+  look_up(deg) look_down(deg) set_pitch(deg)                    # camera tilt; absolute pitch -30(up)..+60(down)
+  move_until_blocked([max_m])   # walk forward until ~0.45 m before an obstacle (depth sensor) or max_m; returns meters walked
+  scan()                        # spin 360 degrees in place: updates map + object memory
+  explore([max_steps])          # visit unexplored areas until the whole reachable room is mapped ->bool
+  goto(x, y[, tol])             # plan a path on the map and drive there ->bool
+  face(x, y)                    # turn toward a map point
+  find("Name")                  # search (explore) until an object of that type has been seen ->bool
+  goto_object("Name")           # walk next to the object (searches first if unknown) ->bool
+  aim("Name")                   # face the object and tilt the camera so the crosshair is on it ->bool
+  pick_up("Name")               # find + walk + aim + pick it up ->bool        (complete macro)
+  put_on("Name")                # carry the held object to that surface/furniture and put it there ->bool
+  interact()                    # act on what is under the crosshair (pick up / open / toggle / put down)
+  drop()  wait(sec)  say("text")
+
+SENSORS (read the robot's own sensors / memory):
+  front() back() left() right()        # free distance (m) in that direction, up to the nearest obstacle/unknown
+  clearance(angle)                     # same for any relative angle (+ = right)
+  most_open_direction()                # relative angle (deg) with the longest free distance on the map
+  pos_x() pos_y() heading() camera_pitch()
+  see("Name") ->bool (visible now)   known("Name") ->bool (remembered)   holding() -> held object name or ""
+  obj_x("Name") obj_y("Name") distance_to("Name") bearing_to("Name")   # remembered object (error if unknown: check known() first)
+  abs min max round int sqrt sin cos atan2(y,x) distance(x1,y1,x2,y2)  # math, angles in degrees
+
+Object names are the detector's class names (case-insensitive, substring match: "Table" matches any table): \
+Sofa ArmChair Chair CoffeeTable SideTable DiningTable Desk TVStand Television Bed Dresser Drawer Shelf \
+FloorLamp HousePlant RemoteControl Laptop Book Vase Pillow Box Cup Mug Bowl KeyChain Statue Painting ...
+
+Rules:
+- Only left/right/front/back readings of directions the robot has already looked at are reliable; call scan() \
+first (or use explore()) when you need information about directions it has not seen.
+- Prefer the high-level commands (explore, find, goto_object, pick_up, put_on, goto) over hand-computed \
+distances. Use sensors + while/if for reactive behaviour (e.g. walk until something is closer than 1 m).
+- Use the Robot context: remembered objects are listed with map coordinates; the ASCII map shows what is known.
+- Movement stops early if the robot bumps into something; check the returned bool when it matters.
+- If the command is unclear or impossible, output the closest safe approximation. If nothing sensible can \
+be done, output exactly: wait(0)
+- This is an ongoing conversation. Earlier commands and the programs you wrote for them appear as previous \
+messages; each command message starts with the outcome of the previous program (finished / error / interrupted \
+and what the robot said). Use them to resolve references such as "again", "the same", "that one", "bir daha", \
+"onu", "az once", "devam et", "geri al". Only the Robot context in the LAST message is current; older \
+coordinates and positions may be outdated.
+- If the user asks a question (what did you see, where is X, what did you do, ...), answer it with \
+say("short answer in the user's language") based on the Robot context and the conversation.
+
+EXAMPLES (command -> program)
+"odanin diger ucuna git"
+scan()
+turn_right(most_open_direction())
+move_until_blocked()
+
+"odanin her tarafini dolas"
+explore()
+
+"kumandayi al ve sehpanin ustune koy"
+if pick_up("RemoteControl"):
+    if not put_on("CoffeeTable"):
+        put_on("SideTable")
+
+"duvara kadar git, sola don, 2 metre git"
+move_until_blocked()
+turn_left(90)
+move_forward(2)
+
+"1 metrelik kare ciz"
+for i in range(4):
+    move_forward(1)
+    turn_right(90)
+
+"koltuga yaklas ve ona bak"
+if goto_object("Sofa"):
+    say("koltuktayim")
+"""
 
 
-def _rotate(key, sign):
-    def prim(deg):
-        d = float(deg)
-        s = sign if d >= 0 else -sign
-        remaining = abs(d)
-        while remaining > 1e-6:
-            step = min(AI_TURN_STEP, remaining)
-            yield {key: s * step}
-            remaining -= step
-    return prim
+def _extract_code(text):
+    """LLM yanitindan kodu cikar (markdown blogu gelirse icini al)."""
+    m = re.search(r"```[a-zA-Z0-9_+-]*[ \t]*\n(.*?)```", text, re.S)
+    if m:
+        text = m.group(1)
+    return textwrap.dedent(text.replace("\r\n", "\n")).strip("\n").rstrip()
 
 
-def _interact():
-    def prim():
-        yield {"interact": "primary"}
-        yield {}
-    return prim
+MAX_HISTORY_TURNS = 8        # LLM'e verilen en fazla onceki komut sayisi
+MAX_HISTORY_CHARS = 6000     # onceki komut + program + sonuc icin toplam karakter butcesi
+MAX_STORED_TURNS = 50        # bellekte tutulan en fazla komut (gerisi atilir)
+CLEAR_COMMANDS = ("/clear", "/temizle", "/yeni", "/reset", "/sifirla")   # sohbet gecmisini siler
+RUNNING = "calisiyor"
 
 
-def _drop():
-    def prim():
-        yield {"interact": "drop"}
-        yield {}
-    return prim
+def _outcome_note(outcome):
+    return f"Onceki programin sonucu: {outcome}\n" if outcome else ""
 
 
-def _wait():
-    def prim(sec):
-        end = time.time() + max(0.0, min(float(sec), 30.0))
-        while time.time() < end:
-            yield {}
-    return prim
+def history_messages(history):
+    """Onceki komutlar -> sohbet mesajlari. Yeniler once butceye girer, eskiler atilir.
+    Her komut mesaji, bir onceki programin sonucuyla baslar. -> (mesajlar, son programin sonucu)"""
+    picked, used = [], 0
+    for t in reversed(history[-MAX_HISTORY_TURNS:]):
+        size = len(t["prompt"]) + len(t["code"]) + len(t["outcome"])
+        if picked and used + size > MAX_HISTORY_CHARS:
+            break
+        picked.append(t)
+        used += size
+    picked.reverse()
+    msgs, prev = [], ""
+    for t in picked:
+        msgs.append({"role": "user", "content": _outcome_note(prev) + "Komut: " + t["prompt"]})
+        msgs.append({"role": "assistant", "content": t["code"] or "wait(0)"})
+        prev = t["outcome"]
+    return msgs, prev
 
 
-# isim -> (arguman sayisi, uretec fabrikasi)
-PRIMS = {
-    "move_forward": (1, _move("MoveAhead")),
-    "move_backward": (1, _move("MoveBack")),
-    "move_left": (1, _move("MoveLeft")),
-    "move_right": (1, _move("MoveRight")),
-    "turn_right": (1, _rotate("yaw", +1)),
-    "turn_left": (1, _rotate("yaw", -1)),
-    "look_down": (1, _rotate("pitch", +1)),   # ai2thor: pozitif horizon = asagi bak
-    "look_up": (1, _rotate("pitch", -1)),
-    "interact": (0, _interact()),
-    "drop": (0, _drop()),
-    "wait": (1, _wait()),
-}
+def llm_generate(prompt, context="", history=None):
+    """Prompt (+ robot baglami + onceki komutlar) -> dogrulanmis program kodu. -> (kod, deneme sayisi)
 
-
-# --------------------------------------------------------------------------------------
-# Dogrulama + calistirma
-# --------------------------------------------------------------------------------------
-def _num(node, lineno):
-    try:
-        v = ast.literal_eval(node)
-    except Exception:
-        raise ProgramError(f"Satir {lineno}: arguman bir sayi olmali")
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ProgramError(f"Satir {lineno}: arguman bir sayi olmali")
-    if abs(v) > MAX_ARG:
-        raise ProgramError(f"Satir {lineno}: sayi cok buyuk ({v})")
-    return v
-
-
-def _check_call(call, lineno):
-    if not isinstance(call.func, ast.Name) or call.func.id not in PRIMS:
-        name = ast.unparse(call.func) if hasattr(ast, "unparse") else "?"
-        raise ProgramError(f"Satir {lineno}: bilinmeyen komut '{name}'")
-    nargs = PRIMS[call.func.id][0]
-    if call.keywords or len(call.args) != nargs:
-        raise ProgramError(f"Satir {lineno}: {call.func.id}() {nargs} arguman alir")
-    for a in call.args:
-        _num(a, lineno)
-
-
-def _validate(stmts, depth):
-    for s in stmts:
-        if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call):
-            _check_call(s.value, s.lineno)
-        elif isinstance(s, ast.For):
-            it = s.iter
-            ok = (isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id == "range"
-                  and len(it.args) == 1 and not it.keywords and isinstance(s.target, ast.Name)
-                  and not s.orelse)
-            if not ok:
-                raise ProgramError(f"Satir {s.lineno}: sadece 'for _ in range(n):' desteklenir")
-            n = _num(it.args[0], s.lineno)
-            if not isinstance(n, int) or not 0 <= n <= MAX_LOOP:
-                raise ProgramError(f"Satir {s.lineno}: range(n) icin 0 <= n <= {MAX_LOOP} olmali")
-            if depth + 1 >= MAX_NESTING:
-                raise ProgramError(f"Satir {s.lineno}: en fazla {MAX_NESTING} ic ice dongu")
-            _validate(s.body, depth + 1)
-        else:
-            raise ProgramError(f"Satir {s.lineno}: desteklenmeyen ifade")
-
-
-def compile_program(text):
-    try:
-        tree = ast.parse(text)
-    except SyntaxError as e:
-        raise ProgramError(f"Soz dizimi hatasi (satir {e.lineno})")
-    if not tree.body:
-        raise ProgramError("Program bos")
-    _validate(tree.body, 0)
-    return tree
-
-
-class ProgramRunner:
-    """Programi kare kare calistirir; step() her karede bir 'niyet' sozlugu dondurur."""
-
-    def __init__(self, text):
-        self.tree = compile_program(text)      # ProgramError firlatabilir
-        self.nlines = len(text.split("\n"))
-        self.line = 0                          # su an calisan satir (1 tabanli)
-        self.done = False
-        self.error = ""
-        self.notes = []
-        self._budget = STATEMENT_BUDGET
-        self._gen = self._exec(self.tree.body)
-        self._started = False
-
-    def _exec(self, stmts):
-        for s in stmts:
-            self.line = s.lineno
-            self._budget -= 1
-            if self._budget < 0:
-                raise ProgramError("Program cok uzun (ifade siniri asildi)")
-            if isinstance(s, ast.Expr):
-                name = s.value.func.id
-                args = [_num(a, s.lineno) for a in s.value.args]
-                note = yield from PRIMS[name][1](*args)
-                if note:
-                    self.notes.append(f"satir {s.lineno}: {note}")
-            else:  # ast.For
-                for _ in range(_num(s.iter.args[0], s.lineno)):
-                    yield from self._exec(s.body)
-
-    def step(self, feedback=None):
-        if self.done:
-            return {}
+    history: AIPanel.history (onceki komutlar). Gecersiz kod gelirse dogrulayici hatasi LLM'e geri verilir
+    (en fazla LLM_MAX_REPAIR kez). llm_client.LLMError veya ProgramError firlatabilir.
+    """
+    past, last_outcome = history_messages(history or [])
+    user = (_outcome_note(last_outcome) + (context.strip() + "\n\n" if context else "")
+            + "Komut: " + prompt)
+    messages = [{"role": "system", "content": LLM_SYSTEM}] + past + [{"role": "user", "content": user}]
+    err = None
+    for attempt in range(1, LLM_MAX_REPAIR + 2):
+        code = _extract_code(llm_client.chat(messages))
         try:
-            if not self._started:
-                self._started = True
-                return next(self._gen)
-            return self._gen.send(feedback)
-        except StopIteration:
-            self.done, self.line = True, 0
-            return {}
+            compile_program(code)
+            return code, attempt
         except ProgramError as e:
-            self.done, self.error = True, str(e)
-            return {}
+            err = e
+            print(f"LLM kodu gecersiz (deneme {attempt}): {e}\n{code}")
+        messages += [
+            {"role": "assistant", "content": code or "(bos)"},
+            {"role": "user", "content": f"Bu program dogrulanamadi: {err}\n"
+                                        "Hatayi duzelt ve SADECE duzeltilmis program kodunu yaz."},
+        ]
+    raise ProgramError(f"LLM gecerli kod uretemedi ({err})")
 
-    def stop(self):
-        self.done = True
-        self._gen.close()
+
+MAX_CONTEXT_OBJECTS = 25
+
+
+def describe_robot(r):
+    """Robotun kendi durumu + haritasi + nesne hafizasi -> LLM icin metin (simulasyon bilgisi YOK)."""
+    lines = [
+        "Robot context (your own sensors and map; start = (0,0), +y = initial heading, +x = right, meters):",
+        f"- pose: x={r.x:+.2f}, y={r.y:+.2f}, heading={r.th:+.0f} deg (0 = initial heading, + = right)",
+        f"- camera pitch {r.pitch:+.0f} deg (+ = down, limits -30..+60); holding: {r.held or 'nothing'}",
+        "- free distance by the map: front {:.1f} m, left {:.1f} m, right {:.1f} m, back {:.1f} m "
+        "(up to obstacle/unknown)".format(r.clearance(0), r.clearance(-90), r.clearance(90),
+                                          r.clearance(180)),
+    ]
+    text, scale, info = r.ascii_map()
+    if info["empty"]:
+        lines.append("- map: EMPTY (nothing observed yet) -> use scan() / explore() first")
+    else:
+        lines.append(f"- map ('#' obstacle, '.' free, ' ' unknown, ^>v< you, letters = objects); "
+                     f"each character = {scale:.1f} m; x from {info['x0']:+.1f} to {info['x1']:+.1f} m "
+                     f"(left to right), y from {info['y0']:+.1f} to {info['y1']:+.1f} m (bottom to top); "
+                     f"x = {info['x0']:+.1f} + (col+0.5)*{scale:.1f}, y = {info['y1']:+.1f} - (row+0.5)*{scale:.1f}:")
+        lines.append(text)
+    if info["legend"]:
+        lines.append("- letters: " + ", ".join(f"{k}={v}" for k, v in info["legend"].items()))
+    seen_now = {v["label"] for v in r.visible}
+    objs = []
+    for label, lms in sorted(r.landmarks.items()):
+        for lm in lms:
+            d, b = r.rel(lm["x"], lm["y"])
+            objs.append((d, f"  {label}: x={lm['x']:+.2f}, y={lm['y']:+.2f}, height {lm['h']:.2f} m "
+                            f"({d:.1f} m away, bearing {b:+.0f} deg)"
+                            + (" [visible now]" if label in seen_now else "")))
+    objs.sort(key=lambda o: o[0])
+    if objs:
+        lines.append("- remembered objects (nearest first):")
+        lines += [o[1] for o in objs[:MAX_CONTEXT_OBJECTS]]
+    else:
+        lines.append("- remembered objects: none yet")
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------------------
-# Prompt -> program (kural tabanli; LLM buraya baglanacak)
+# Prompt -> program: ham / kural tabanli (LLM yoksa ya da hata verirse)
 # --------------------------------------------------------------------------------------
 _TR = str.maketrans("ığüşöç", "igusoc")   # ı ğ ü ş ö ç
 _REPEAT = re.compile(r"(\d+)\s*(?:kere|kez|defa|times)\b")
@@ -230,13 +248,16 @@ def _fold(s):
     return s.replace("İ", "i").replace("I", "ı").lower().translate(_TR)
 
 
-def _fmt(x):
-    x = float(x)
-    return str(int(x)) if x == int(x) else str(round(x, 2))
+# Turkce nesne adi (on ek) -> algilayici sinif adi (kural tabanli yedek icin)
+_OBJ_TR = {"kumanda": "RemoteControl", "kanepe": "Sofa", "koltuk": "Sofa", "sehpa": "CoffeeTable",
+           "masa": "Table", "sandalye": "Chair", "yatak": "Bed", "televizyon": "Television",
+           "tv": "Television", "bilgisayar": "Laptop", "kitap": "Book", "vazo": "Vase",
+           "yastik": "Pillow", "bitki": "HousePlant", "lamba": "FloorLamp", "kutu": "Box",
+           "bardak": "Cup", "kupa": "Mug", "tabak": "Bowl"}
 
 
 def _parse_clause(c):
-    """Tek bir komut cumlesi -> program satiri; anlasilamazsa None."""
+    """Tek bir komut cumlesi -> program satiri (birden cok satir olabilir); anlasilamazsa None."""
     toks = re.findall(r"[a-z]+", c)
 
     def has(*prefixes):
@@ -247,11 +268,31 @@ def _parse_clause(c):
 
     m = _NUM.search(c)
     n = float(m.group(1).replace(",", ".")) if m else None
+    obj = next((lab for t in toks for key, lab in _OBJ_TR.items() if t.startswith(key)), None)
 
     if is_("bekle", "wait"):
         return f"wait({_fmt(n if n is not None else 1)})"
+    if obj:
+        if is_("bul", "ara", "find"):
+            return f'find("{obj}")'
+        if is_("koy", "birak", "yerlestir", "put"):
+            return f'put_on("{obj}")'
+        if is_("al", "kap", "kaldir", "tut", "getir", "pick", "grab", "pickup"):
+            return f'pick_up("{obj}")'
+        if has("git", "gid", "yaklas", "gel") or is_("goto", "go"):
+            return f'goto_object("{obj}")'
+        if has("bak") or is_("aim"):
+            return f'aim("{obj}")'
     if is_("birak", "drop"):
         return "drop()"
+    if has("kesfet", "dolas", "gez", "harital") or is_("explore"):
+        return "explore()"
+    if is_("tara", "tarama", "scan"):
+        return "scan()"
+    if has("diger") and has("uc"):               # odanin diger ucuna git
+        return "scan()\nturn_right(most_open_direction())\nmove_until_blocked()"
+    if (has("duvar", "engel") and (has("git", "gid", "ilerle", "yuru") or is_("kadar"))):
+        return "move_until_blocked()"
     if has("don", "cevir") or is_("turn", "rotate"):
         if n is not None:
             amt = n
@@ -285,11 +326,9 @@ def _parse_clause(c):
 
 
 def generate_program(prompt):
-    """Prompt -> program metni (ProgramError: uretilemedi).
+    """Prompt -> program metni, LLM'siz (ProgramError: uretilemedi).
 
     '/' ile baslayan prompt ham program sayilir (ornek:  /move_forward(1); turn_right(90) ).
-    LLM baglamak icin: bu fonksiyonun govdesini LLM cagrisiyla degistir, ciktiyi compile_program()
-    zaten dogruladigi icin gecersiz/tehlikeli kod calismaz.
     """
     p = prompt.strip()
     if p.startswith("/"):
@@ -309,7 +348,7 @@ def generate_program(prompt):
             continue
         cmd = _parse_clause(c)
         if cmd:
-            lines.append(cmd)
+            lines.extend(cmd.split("\n"))
         else:
             bad.append(c)
     if bad:
@@ -386,46 +425,149 @@ class PromptBox:
 
 
 class AIPanel:
-    """AI modunun durumu: prompt kutusu, son program, calisan ProgramRunner, durum yazisi."""
+    """AI modunun durumu: prompt kutusu, kod uretimi (LLM thread'i), calisan program, talimatlar."""
 
-    def __init__(self):
+    def __init__(self, robot):
+        self.robot = robot               # robot_map.Robot: sensorler, harita, nesne hafizasi
         self.box = PromptBox()
-        self.runner = None
+        self.runner = None               # calisan program
+        self.view = None                 # talimat kutusunun izledigi son program (bitince de kalir)
         self.program_lines = []
+        self.instructions = []           # explain_program() ciktisi
+        self.source = ""                 # kodun kaynagi: LLM | kural | ham
+        self.gen_info = ""               # uretim notu (sure, deneme sayisi, LLM hatasi...)
         self.status = "Hazir. Bir komut yaz ve Enter'a bas."
-        self.status_kind = "idle"        # idle | running | done | error
+        self.status_kind = "idle"        # idle | thinking | running | done | error
         self.feedback = None
         self.last_msg = ""               # son etkilesim sonucu (Alindi: ... gibi)
+        self._prompt = ""
+        self._job = 0                    # son LLM isteginin numarasi
+        self._pending = None             # beklenen istek numarasi (None = beklenen yok)
+        self._result = None              # (numara, ("ok", (kod, deneme)) | ("err", hata)) - thread yazar
+        self._t0 = 0.0
+        self.history = []                # sohbet gecmisi: {"prompt", "code", "source", "outcome"} (eskiden yeniye)
+        self._turn = None                # calismakta olan komutun gecmis kaydi
+
+    def clear_history(self):
+        """Sohbet gecmisini sil (LLM onceki komutlari unutur). Calisan program etkilenmez."""
+        n = len(self.history)
+        self.history = []
+        self._turn = None
+        self.last_msg = f"Sohbet gecmisi temizlendi ({n} komut)" if n else "Sohbet gecmisi zaten bos"
+
+    def _finish_turn(self, outcome):
+        """Calisan komutun sonucunu gecmise yaz."""
+        if self._turn is not None:
+            self._turn["outcome"] = outcome[:200]
+            self._turn = None
 
     @property
     def running(self):
         return self.runner is not None and not self.runner.done
 
-    def submit(self, prompt):
-        self.last_msg = ""
-        if self.running:
-            self.runner.stop()
-        try:
-            text = generate_program(prompt)
-            runner = ProgramRunner(text)
-        except ProgramError as e:
-            self.runner, self.program_lines = None, []
-            self._set("error", f"Hata: {e}")
-            return
-        self.runner, self.program_lines, self.feedback = runner, text.split("\n"), None
-        self._set("running", "Calisiyor ...")
+    @property
+    def generating(self):
+        return self._pending is not None
 
-    def stop(self, msg="Durduruldu"):
+    @property
+    def busy(self):
+        return self.running or self.generating
+
+    def submit(self, prompt, context=None):
+        """Promptu koda cevir ve calistir. LLM varsa uretim arka planda yapilir (oyun donmaz).
+        context verilmezse robotun o anki haritasi/hafizasindan uretilir (ana thread'de)."""
+        self.last_msg = ""
+        if prompt.strip().lower() in CLEAR_COMMANDS:
+            self.clear_history()
+            return
+        if context is None:
+            context = describe_robot(self.robot)
+        self._halt()
+        self._clear()
+        hist = [dict(t) for t in self.history]       # thread'e anlik goruntu (ana thread degistirebilir)
+        p = self._prompt = prompt.strip()
+        if p.startswith("/") or not llm_client.available():
+            src = "ham" if p.startswith("/") else "kural"
+            try:
+                self._start(generate_program(p), src,
+                            "" if src == "ham" else "LLM kapali (.env'de CLINE_API_KEY yok)")
+            except ProgramError as e:
+                self._set("error", f"Hata: {e}")
+            return
+
+        self._job += 1
+        job = self._pending = self._job
+        self._t0 = time.time()
+        self._set("thinking", "Kod uretiliyor (LLM) ...")
+
+        def work():
+            try:
+                res = ("ok", llm_generate(p, context, hist))
+            except Exception as e:      # LLMError, ProgramError, beklenmeyen hatalar
+                res = ("err", e)
+            self._result = (job, res)
+
+        threading.Thread(target=work, name="llm-codegen", daemon=True).start()
+
+    def _poll(self):
+        """LLM thread'inin sonucunu al (ana thread'de, her karede)."""
+        if self._pending is None:
+            return
+        r = self._result
+        if r is None or r[0] != self._pending:
+            self.status = f"Kod uretiliyor ({llm_client.model_name()}) ... {time.time() - self._t0:.1f} sn"
+            return
+        self._pending = self._result = None
+        kind, val = r[1]
+        dt = time.time() - self._t0
+        if kind == "ok":
+            code, attempts = val
+            try:
+                self._start(code, "LLM", f"{llm_client.model_name()} | {dt:.1f} sn"
+                            + (f" | {attempts} deneme" if attempts > 1 else ""))
+            except ProgramError as e:
+                self._set("error", f"Hata: {e}")
+            return
+        msg = str(val)[:160] or type(val).__name__
+        print("LLM hatasi:", msg)
+        try:   # LLM olmadi -> kural tabanli dene
+            self._start(generate_program(self._prompt), "kural", f"LLM hatasi: {msg}")
+        except ProgramError:
+            self._set("error", f"LLM hatasi: {msg}")
+
+    def _start(self, text, source, info=""):
+        runner = ProgramRunner(text, self.robot)        # ProgramError firlatabilir
+        self.runner = self.view = runner
+        self.program_lines = text.split("\n")
+        self.instructions = explain_program(runner.tree)
+        self.source, self.gen_info, self.feedback = source, info, None
+        self._turn = {"prompt": self._prompt, "code": text, "source": source, "outcome": RUNNING}
+        self.history.append(self._turn)
+        del self.history[:-MAX_STORED_TURNS]
+        self._set("running", "Calisiyor ...")
+        print(f"Program ({source}):\n{text}")
+
+    def _halt(self):
         if self.runner:
             self.runner.stop()
+            self._finish_turn("yarida kesildi (durduruldu ya da yeni komut verildi)")
         self.runner = None
+        self._pending = None                # beklenen LLM sonucu gelirse yok sayilir
+
+    def _clear(self):
+        self.view, self.program_lines, self.instructions = None, [], []
+        self.source = self.gen_info = ""
+
+    def stop(self, msg="Durduruldu"):
+        self._halt()
         self._set("idle", msg)
 
     def _set(self, kind, msg):
         self.status_kind, self.status = kind, msg
 
     def step(self):
-        """Her karede bir kez: calisan programdan bir sonraki niyeti al."""
+        """Her karede bir kez: LLM sonucunu kontrol et, calisan programdan bir sonraki niyeti al."""
+        self._poll()
         r = self.runner
         if r is None:
             return {}
@@ -434,9 +576,11 @@ class AIPanel:
         if r.done:
             if r.error:
                 self._set("error", f"Hata: {r.error}")
+                self._finish_turn(f"HATA: {r.error}")
             else:
                 extra = ("  (" + "; ".join(r.notes[-2:]) + ")") if r.notes else ""
                 self._set("done", "Bitti" + extra)
+                self._finish_turn("bitti" + ("; robot notlari: " + "; ".join(r.notes[-3:]) if r.notes else ""))
             self.runner = None
         else:
             self._set("running", f"Calisiyor: satir {r.line}/{r.nlines}")
@@ -449,10 +593,20 @@ class AIPanel:
 BOX_H = 56
 MARGIN = 20
 MAX_PROG_LINES = 8
+RIGHT_FRAC, RIGHT_MIN = 0.30, 380   # sag sutun genisligi (ekran orani, en az piksel)
+INDENT = 22                          # talimat kutusunda her ic ice seviye icin girinti
+ICON_W = 24
 ACCENT = (140, 120, 255)
+ACCENT_LIGHT = (190, 180, 255)
 MANUAL_COLOR = (50, 170, 100)
-STATUS_COLORS = {"idle": (170, 170, 190), "running": (255, 230, 90),
+STATUS_COLORS = {"idle": (170, 170, 190), "thinking": (120, 200, 255), "running": (255, 230, 90),
                  "done": (120, 255, 140), "error": (255, 110, 110)}
+STEP_COLORS = {"done": (120, 220, 140), "active": (255, 230, 90), "warn": (255, 110, 110),
+               "pending": (200, 205, 225)}
+
+# box: prompt kutusu (sol alt) | panel: kod paneli (kutunun ustu) |
+# instr: talimat kutusu (sag ust) | reserved: sag alt (ileride baska bir sey icin bos)
+Layout = namedtuple("Layout", "box panel instr reserved")
 
 
 def _fill(screen, rect, rgba, radius=10):
@@ -461,14 +615,34 @@ def _fill(screen, rect, rgba, radius=10):
     screen.blit(s, rect.topleft)
 
 
+def _wrap(font, text, width):
+    """Kelime kaydirma: metni width pikseline sigan satirlara bol."""
+    lines, cur = [], ""
+    for w in text.split(" "):
+        t = f"{cur} {w}" if cur else w
+        if not cur or font.size(t)[0] <= width:
+            cur = t
+        else:
+            lines.append(cur)
+            cur = w
+    lines.append(cur)
+    return lines
+
+
 def layout(ai, size, line_h):
-    """(prompt kutusu, program paneli) dikdortgenleri; panelin ustu HUD'u yukari iter."""
+    """Ekran yerlesimi. Sol sutun: kod paneli + prompt kutusu; sag sutun: talimatlar + rezerve alan."""
     sw, sh = size
-    box = pygame.Rect(MARGIN, sh - MARGIN - BOX_H, sw - 2 * MARGIN, BOX_H)
-    rows = 1 + ((1 + min(len(ai.program_lines), MAX_PROG_LINES)) if ai.program_lines else 0)
-    panel_h = rows * line_h + 16
-    panel = pygame.Rect(MARGIN, box.top - 10 - panel_h, sw - 2 * MARGIN, panel_h)
-    return box, panel
+    rw = max(RIGHT_MIN, int(sw * RIGHT_FRAC))
+    rx = sw - MARGIN - rw
+    mid = sh // 2
+    instr = pygame.Rect(rx, MARGIN, rw, mid - MARGIN - MARGIN // 2)
+    reserved = pygame.Rect(rx, mid + MARGIN // 2, rw, sh - MARGIN - (mid + MARGIN // 2))
+
+    lw = rx - 2 * MARGIN
+    box = pygame.Rect(MARGIN, sh - MARGIN - BOX_H, lw, BOX_H)
+    panel_h = line_h + 16          # sadece durum satiri (uretilen kod ekranda gosterilmez)
+    panel = pygame.Rect(MARGIN, box.top - 10 - panel_h, lw, panel_h)
+    return Layout(box, panel, instr, reserved)
 
 
 def draw_mode_label(screen, font_big, ai_mode):
@@ -483,30 +657,176 @@ def draw_mode_label(screen, font_big, ai_mode):
     screen.blit(surf, surf.get_rect(center=rect.center))
 
 
+def _step_state(it, r, active_line):
+    if r is None:
+        return "pending"
+    if active_line and (it["line"] == active_line or active_line in it["body"]):
+        return "active"
+    if it["line"] in r.warn_lines:
+        return "warn"
+    if r.finished or it["line"] in r.done_lines:
+        return "done"
+    return "pending"
+
+
+def _step_icon(screen, state, is_loop, cx, cy):
+    col = STEP_COLORS[state]
+    if state == "active" and not is_loop:
+        pygame.draw.polygon(screen, col, [(cx - 5, cy - 7), (cx - 5, cy + 7), (cx + 7, cy)])
+    elif state in ("done", "warn"):
+        pygame.draw.circle(screen, col, (cx, cy), 6)
+    else:   # bekleyen adim ya da calisan dongu: halka
+        pygame.draw.circle(screen, col, (cx, cy), 6, 2)
+
+
+def draw_instructions(screen, font, ai, rect):
+    """Sag ust: koddan turetilen talimatlar; calisan adim, biten adimlar, dongu turu, ilerleme."""
+    lh = font.get_linesize()
+    pad = 14
+    _fill(screen, rect, (10, 10, 22, 215), radius=12)
+    pygame.draw.rect(screen, ACCENT, rect, 2, border_radius=12)
+    screen.set_clip(rect.inflate(-4, -4))
+    x0, y = rect.x + pad, rect.y + 10
+    inner_w = rect.w - 2 * pad
+
+    title = font.render("TALIMATLAR", True, ACCENT_LIGHT)
+    screen.blit(title, (x0, y))
+    if ai.history:
+        mem = font.render(f"hafiza: {len(ai.history)} komut (/temizle)", True, (110, 110, 135))
+        screen.blit(mem, (x0 + title.get_width() + 12, y))
+    if ai.source:
+        tag = font.render(f"[{ai.source}]", True, (150, 150, 175))
+        screen.blit(tag, (rect.right - pad - tag.get_width(), y))
+    y += lh
+    if ai.gen_info:
+        for part in _wrap(font, ai.gen_info, inner_w)[:2]:
+            screen.blit(font.render(part, True, (130, 130, 155)), (x0, y))
+            y += lh
+    pygame.draw.line(screen, (70, 70, 100), (x0, y + 3), (rect.right - pad, y + 3), 1)
+    y += 10
+
+    items = ai.instructions
+    if not items:
+        if ai.generating:
+            dots = "." * (1 + int(time.time() * 3) % 3)
+            msg = f"Kod uretiliyor{dots}"
+        elif ai.status_kind == "error":
+            msg = ai.status
+        else:
+            msg = "Henuz program yok. Asagidaki kutuya bir komut yaz."
+        col = STATUS_COLORS[ai.status_kind] if ai.status_kind != "idle" else (150, 150, 175)
+        for part in _wrap(font, msg, inner_w):
+            screen.blit(font.render(part, True, col), (x0, y))
+            y += lh
+        screen.set_clip(None)
+        return
+
+    r = ai.view
+    active_line = r.line if (r is not None and ai.running) else 0
+
+    # her talimat bir ya da daha fazla satira kayabilir
+    rows = []    # (talimat, metin, ilk satir mi)
+    for it in items:
+        label = it["text"]
+        if it["kind"] == "loop" and r is not None and it["line"] in r.loop_iter:
+            i, n = r.loop_iter[it["line"]]
+            label += f" (tur {i}/{n})" if n is not None else f" (tur {i})"
+        width = inner_w - it["depth"] * INDENT - ICON_W
+        for j, part in enumerate(_wrap(font, label, width)):
+            rows.append((it, part, j == 0))
+
+    max_rows = max(1, (rect.bottom - 8 - y) // lh)
+    start = 0
+    if len(rows) > max_rows:   # calisan adim gorunur kalsin
+        act = next((k for k, (it, _, first) in enumerate(rows)
+                    if first and it["line"] == active_line), 0)
+        start = max(0, min(len(rows) - max_rows, act - max_rows // 3))
+
+    for it, part, first in rows[start:start + max_rows]:
+        state = _step_state(it, r, active_line)
+        x = x0 + it["depth"] * INDENT
+        if first:
+            _step_icon(screen, state, it["kind"] != "cmd", x + 8, y + lh // 2)
+        screen.blit(font.render(part, True, STEP_COLORS[state]), (x + ICON_W, y))
+        if (first and state == "active" and it["kind"] == "cmd" and r is not None
+                and r.progress is not None):
+            bar_w = inner_w - it["depth"] * INDENT - ICON_W
+            pygame.draw.rect(screen, (60, 60, 80), (x + ICON_W, y + lh - 3, bar_w, 3))
+            pygame.draw.rect(screen, STEP_COLORS["active"],
+                             (x + ICON_W, y + lh - 3, int(bar_w * r.progress), 3))
+        y += lh
+    if start + max_rows < len(rows):
+        more = font.render(f"... +{len(rows) - start - max_rows} satir", True, (130, 130, 155))
+        screen.blit(more, (rect.right - pad - more.get_width(), rect.bottom - 6 - lh))
+    screen.set_clip(None)
+
+
+_small_font = None
+
+
+def draw_minimap(screen, font, robot, rect):
+    """Sag alt: robotun kendi cizdigi harita (bilinmeyen koyu, bos mavi-gri, engel beyaz),
+    gecilen yol, hafizadaki nesneler (sari nokta + ad) ve robot (ucgen = bakis yonu)."""
+    global _small_font
+    if _small_font is None:
+        _small_font = pygame.font.SysFont("dejavusansmono,monospace", 14)
+    lh = font.get_linesize()
+    _fill(screen, rect, (10, 10, 22, 215), radius=12)
+    pygame.draw.rect(screen, ACCENT, rect, 2, border_radius=12)
+    screen.set_clip(rect.inflate(-4, -4))
+    screen.blit(font.render("HARITA", True, ACCENT_LIGHT), (rect.x + 14, rect.y + 8))
+    info = f"x {robot.x:+.1f}  y {robot.y:+.1f}  yon {robot.th:+.0f}"
+    tag = font.render(info, True, (150, 150, 175))
+    screen.blit(tag, (rect.right - 14 - tag.get_width(), rect.y + 8))
+
+    area = pygame.Rect(rect.x + 10, rect.y + 12 + lh, rect.w - 20, rect.h - 22 - lh)
+    if area.w > 20 and area.h > 20:
+        rgb, (i0, i1, j0, j1) = robot.render_rgb()
+        nx, ny = rgb.shape[:2]
+        sc = min(area.w / nx, area.h / ny)
+        size = (max(1, int(nx * sc)), max(1, int(ny * sc)))
+        surf = pygame.transform.scale(pygame.surfarray.make_surface(np.ascontiguousarray(rgb)), size)
+        ox, oy = area.x + (area.w - size[0]) // 2, area.y + (area.h - size[1]) // 2
+        screen.blit(surf, (ox, oy))
+
+        def px(x, y):
+            ci, cj = robot_map.cell(x, y)
+            return ox + (ci - i0 + 0.5) * sc, oy + (j1 - cj + 0.5) * sc
+
+        if len(robot.trail) >= 2:
+            pygame.draw.lines(screen, (120, 200, 255), False,
+                              [px(x, y) for x, y in robot.trail[-400:]], 1)
+        for label, lms in robot.landmarks.items():
+            for lm in lms:
+                p = px(lm["x"], lm["y"])
+                pygame.draw.circle(screen, (255, 200, 80), p, 4)
+                screen.blit(_small_font.render(label[:12], True, (255, 225, 140)), (p[0] + 6, p[1] - 8))
+        cx, cy = px(robot.x, robot.y)
+        a = math.radians(robot.th)
+        fx, fy = math.sin(a), -math.cos(a)          # ekranda ileri (y yukari = ekranda asagi/yukari ters)
+        rx, ry = math.cos(a), math.sin(a)           # ekranda sag
+        pygame.draw.polygon(screen, (90, 255, 140), [
+            (cx + fx * 10, cy + fy * 10),
+            (cx - fx * 6 + rx * 6, cy - fy * 6 + ry * 6),
+            (cx - fx * 6 - rx * 6, cy - fy * 6 - ry * 6)])
+    screen.set_clip(None)
+
+
+def draw_reserved(screen, font, ai, rect):
+    """Sag alt alan: robotun haritasi."""
+    draw_minimap(screen, font, ai.robot, rect)
+
+
 def draw_panel(screen, font, ai, geom):
-    """Program paneli + prompt kutusu (AI modunda ekranin altinda)."""
-    box, panel = geom
+    """AI modu arayuzu: kod paneli + prompt kutusu (sol alt), talimatlar (sag ust), rezerve (sag alt)."""
+    box, panel = geom.box, geom.panel
     lh = font.get_linesize()
 
-    # --- program paneli ---
+    # --- durum satiri (uretilen Python kodu gosterilmez; talimatlar sag ustte) ---
     _fill(screen, panel, (10, 10, 20, 205), radius=8)
     pygame.draw.rect(screen, (80, 80, 110), panel, 1, border_radius=8)
     screen.set_clip(panel)
     x, y = panel.x + 14, panel.y + 8
-    if ai.program_lines:
-        screen.blit(font.render("Uretilen program:", True, (150, 150, 175)), (x, y))
-        y += lh
-        cur = ai.runner.line if ai.running else 0
-        n = len(ai.program_lines)
-        start = 0
-        if n > MAX_PROG_LINES:
-            start = max(0, min(n - MAX_PROG_LINES, (cur or 1) - MAX_PROG_LINES // 2))
-        for i in range(start, min(n, start + MAX_PROG_LINES)):
-            is_cur = (i + 1) == cur
-            line = f"{'>' if is_cur else ' '} {i + 1:>2}  {ai.program_lines[i]}"
-            col = (255, 230, 90) if is_cur else (190, 210, 255)
-            screen.blit(font.render(line, True, col), (x, y))
-            y += lh
     status = ai.status + (f"   | {ai.last_msg}" if ai.last_msg else "")
     screen.blit(font.render(status, True, STATUS_COLORS[ai.status_kind]), (x, y))
     screen.set_clip(None)
@@ -517,7 +837,7 @@ def draw_panel(screen, font, ai, geom):
     text_y = box.centery - lh // 2
     label = "AI> "
     screen.blit(font.render(label, True, ACCENT), (box.x + 16, text_y))
-    hint = "Enter: calistir | ESC: " + ("durdur" if ai.running else "manuel")
+    hint = "Enter: calistir | ESC: " + ("durdur" if ai.busy else "manuel")
     hint_surf = font.render(hint, True, (130, 130, 150))
     screen.blit(hint_surf, (box.right - 16 - hint_surf.get_width(), text_y))
 
@@ -526,7 +846,7 @@ def draw_panel(screen, font, ai, geom):
     screen.set_clip(inner)
     tb = ai.box
     if not tb.text:
-        ph = "orn: 2 metre ileri git, saga don 90 derece, kumandayi al   (ham program: /move_forward(1))"
+        ph = "orn: kumandayi al ve sehpanin ustune koy   (ham kod: /move_forward(1))"
         screen.blit(font.render(ph, True, (110, 110, 135)), (inner.x, text_y))
         cursor_x = 0
         offset = 0
@@ -538,3 +858,7 @@ def draw_panel(screen, font, ai, geom):
         cx = inner.x + cursor_x - offset
         pygame.draw.line(screen, (255, 255, 255), (cx, text_y), (cx, text_y + lh - 4), 2)
     screen.set_clip(None)
+
+    # --- sag sutun ---
+    draw_instructions(screen, font, ai, geom.instr)
+    draw_reserved(screen, font, ai, geom.reserved)

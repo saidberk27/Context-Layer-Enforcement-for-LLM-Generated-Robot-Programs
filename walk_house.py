@@ -7,7 +7,11 @@ Modlar (ekranin ustunde "MOD: MANUEL" / "MOD: AI" yazar)
         Enter = promptu programa cevir ve calistir | ESC = programi durdur (bossa manuel moda don)
         Up/Down = komut gecmisi | ornek: "2 metre ileri git, saga don 90 derece, kumandayi al"
         '/' ile baslayan prompt ham programdir: /move_forward(1); turn_right(90)
-    (Program uretimi su an kural tabanli; serbest metin icin LLM sonra baglanacak - ai_control.py)
+    Prompt -> program kodunu LLM (Cline API, .env'deki CLINE_API_KEY) uretir. LLM'e simulasyon bilgisi
+    DEGIL, robotun kendi cizdigi harita + nesne hafizasi gonderilir (robot_map.py; derinlik kamerasi +
+    nesne algilayici, sim_sensors.py). Program calisirken sensorleri okuyup karar verebilir, haritada
+    gezinebilir (robot_dsl.py). Sag ustteki kutu talimatlari, sag alttaki kutu robotun haritasini
+    canli gosterir. Anahtar yoksa kural tabanli ayristirici kullanilir.
 
 Kontroller (MANUEL mod)
     W / S        ileri / geri
@@ -19,6 +23,8 @@ Kontroller (MANUEL mod)
     SHIFT        kosma
     F / Sol tik  nisangahtaki nesneyle etkilesim:
                    - elin bossa: nesneyi AL (kumanda, kupa...), yoksa kapak/kapi AC-KAPAT, TV vb. AC-KAPAT
+                     (alma yardimcisi: nisangah tam nesnede olmasa da, ona cok yakin alinabilir bir nesne
+                      varsa direkt alinir; HUD'da "~yardim" yazar. Ayarlar: ASSIST_* sabitleri)
                    - elin doluysa: bakilan yuzeye (masa, dolap...) KOY
     G            eldeki nesneyi birak
     V            3. sahis (robotu goren) / 1. sahis kamera arasinda gecis
@@ -44,6 +50,8 @@ os.environ.setdefault("MESA_D3D12_DEFAULT_ADAPTER_NAME", "NVIDIA")  # GTX 1650'y
 import numpy as np
 import pygame
 import ai_control
+import robot_map
+import sim_sensors
 from ai2thor.controller import Controller
 from procthor.databases import DEFAULT_PROCTHOR_DATABASE
 from procthor.generation import HouseGenerator
@@ -65,7 +73,14 @@ TP_HEIGHT = 1.9                     # kamera yuksekligi (m); tavan ~2.7 m
 TP_WALL_MARGIN = 0.2                # kamera duvara bu kadar yaklasabilir (m)
 
 # etkilesim
+SENSE_EVERY = 3                     # AI modunda algiyi (derinlik + nesne algilayici) kac karede bir isle
 QUERY_EVERY = 8                     # nisangahtaki nesneyi kac karede bir sorgula
+# alma yardimcisi (aim assist): nisangah tam nesnede degilse, isina yakin alinabilir nesneyi al
+ASSIST_RADIUS = 0.20                # m; nesnenin nisangah isinina en fazla bu kadar dik uzakligi
+ASSIST_ANGLE = 12.0                 # derece; nisangah ekseniyle en fazla bu kadar aci
+ASSIST_ANGLE_STRICT = 4.0           # kapak/TV gibi etkilesilebilir bir seye bakarken (yardim neredeyse kapali)
+ASSIST_RANGE = 1.4                  # m; kameradan en fazla bu uzaklik
+DEFAULT_FOV = 100.0                 # derece (dikey); --fov ile degisir. Genis FOV = nesneler gozden kacmaz
 TOAST_SECONDS = 3.0
 # kumanda bu mobilya tiplerinden birinin ustune konur (soldaki once denenir)
 SURFACE_TYPES = ["CoffeeTable", "SideTable", "DiningTable", "TVStand", "Desk", "Dresser",
@@ -150,13 +165,53 @@ def spawn_remote(c: Controller, ev, agent_yaw: float):
     return res
 
 
-def look_target(c: Controller):
-    """Ajan kamerasinin merkezindeki (nisangah) nesne -> (event, nesne metadata'si | None)."""
+def assist_pickup(ev, aim, crosshair_obj):
+    """Alma yardimcisi (FPS 'aim assist' gibi): nisangah tam bir alinabilir nesnede degilse, nisangah
+    isinina cok yakin ve erisilebilir (visible) en yakin ALINABILIR nesneyi dondurur; yoksa None.
+    Yaricap dar tutulur: isina dik uzaklik <= ASSIST_RADIUS ve aci <= ASSIST_ANGLE."""
+    if aim is None or ev.metadata.get("inventoryObjects"):
+        return None                                      # el dolu: sadece alma yardimi
+    if crosshair_obj is not None and crosshair_obj["pickupable"]:
+        return None                                      # zaten alinabilir nesneye bakiyor
+    max_ang = ASSIST_ANGLE
+    if crosshair_obj is not None and (crosshair_obj["openable"] or crosshair_obj["toggleable"]):
+        max_ang = ASSIST_ANGLE_STRICT                    # kapak/TV'ye bakarken yardim neredeyse kapali
+    meta = ev.metadata
+    ag = meta["agent"]["position"]
+    cam = meta.get("cameraPosition") or {}
+    cx, cy, cz = cam.get("x", ag["x"]), cam.get("y", ag["y"] + 0.675), cam.get("z", ag["z"])
+    yaw, pitch = math.radians(aim[0]), math.radians(aim[1])
+    fx, fy, fz = math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+    best = None
+    for o in meta["objects"]:
+        if not (o.get("pickupable") and o.get("visible")) or o.get("isPickedUp"):
+            continue
+        p = (o.get("axisAlignedBoundingBox") or {}).get("center") or o["position"]
+        vx, vy, vz = p["x"] - cx, p["y"] - cy, p["z"] - cz
+        dist = math.sqrt(vx * vx + vy * vy + vz * vz)
+        t = vx * fx + vy * fy + vz * fz
+        if dist < 0.05 or t <= 0 or dist > ASSIST_RANGE:
+            continue
+        perp = math.sqrt(max(0.0, dist * dist - t * t))
+        ang = math.degrees(math.acos(min(1.0, t / dist)))
+        if perp > ASSIST_RADIUS or ang > max_ang:
+            continue
+        if best is None or ang < best[0]:
+            best = (ang, o)
+    return best[1] if best else None
+
+
+def look_target(c: Controller, aim=None):
+    """Ajan kamerasinin merkezindeki (nisangah) nesne -> (event, nesne metadata'si | None).
+    aim=(yaw, pitch) verilirse alma yardimcisi acik: nisangaha yakin alinabilir nesne secilebilir."""
     ev = c.step(action="GetObjectInFrame", x=0.5, y=0.5, checkVisible=False, renderImage=False)
     oid = ev.metadata.get("actionReturn") if ev.metadata["lastActionSuccess"] else None
     if isinstance(oid, dict):
         oid = oid.get("objectId")
     obj = next((o for o in ev.metadata["objects"] if o["objectId"] == oid), None) if oid else None
+    helper = assist_pickup(ev, aim, obj)
+    if helper is not None:
+        obj = dict(helper, assisted=True)
     return ev, obj
 
 
@@ -177,16 +232,18 @@ def describe_target(obj, held) -> str:
         verb = "Kapat" if obj["isToggled"] else "Ac"
     else:
         verb = ""
-    return (f"[F] {verb}: " if verb else "") + f"{name} ({dist:.1f} m)"
+    tag = " ~yardim" if obj.get("assisted") else ""
+    return (f"[F] {verb}: " if verb else "") + f"{name} ({dist:.1f} m){tag}"
 
 
 def _err(ev) -> str:
     return (ev.metadata.get("errorMessage") or "basarisiz").split(".")[0][:90]
 
 
-def do_interaction(c: Controller, kind: str):
-    """kind: 'primary' (F / sol tik) veya 'drop' (G). -> (mesaj, event)"""
-    ev, obj = look_target(c)
+def do_interaction(c: Controller, kind: str, aim=None):
+    """kind: 'primary' (F / sol tik) veya 'drop' (G). aim=(yaw, pitch): alma yardimcisi icin.
+    -> (mesaj, event)"""
+    ev, obj = look_target(c, aim)
     held = ev.metadata.get("inventoryObjects", [])
     held_name = held[0]["objectType"] if held else ""
 
@@ -321,7 +378,7 @@ def draw(screen, frame, font, font_big, hint_until, hint, fps, mouse_on, view, a
     if time.time() < hint_until:
         text(hint, (20, 64))
     info = f"{view} | {fps:3.0f} fps" + ("" if mouse_on else " | fare kapali")
-    text(info, (sw - 20, 20), (255, 255, 0), right=True)
+    text(info, (20, 20), (255, 255, 0))     # sol ust: sag sutun AI modunda talimat kutusuna ayrildi
 
     # sol alt kose, asagidan yukariya: Elde / nisangahtaki nesne / son bildirim
     # (AI modunda program paneli ve prompt kutusunun ustunden baslar)
@@ -351,6 +408,8 @@ def main():
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--room", default="LivingRoom",
                     choices=["LivingRoom", "Kitchen", "Bedroom", "Bathroom"])
+    ap.add_argument("--fov", type=float, default=DEFAULT_FOV,
+                    help="ajan kamerasi gorus acisi (derece, 60-120); robotun haritalamasi da buna uyar")
     ap.add_argument("--res", default="854x480",
                     help="Unity render cozunurlugu, ekrana olceklenir (dusuk = daha yuksek fps)")
     ap.add_argument("--quality", default="Low",
@@ -363,8 +422,11 @@ def main():
     print(f"Unity baslatiliyor ({rw}x{rh}, kalite={args.quality}) ...")
     # scene="Procedural": varsayilan FloorPlan sahnesini yukleme (alakasiz sahne gorunmesin)
     # snapToGrid=False: moveMagnitude kucuk adimlari 0.25 m izgaraya yuvarlayip yutuyordu
+    # renderDepthImage: robotun derinlik kamerasi (haritalama + nesne algilayici icin)
+    fov = max(60.0, min(120.0, args.fov))
+    robot_map.set_fov(fov)          # robot kamerasinin odak uzakligini ayni FOV'a gore hesaplar
     c = Controller(scene="Procedural", width=rw, height=rh, quality=args.quality,
-                   snapToGrid=False)
+                   snapToGrid=False, renderDepthImage=True, fieldOfView=fov)
 
     print(f"Ev uretiliyor (seed={seed}, oda={args.room}) ...")
     house = make_simple_house(c, seed, args.room)
@@ -388,12 +450,21 @@ def main():
     mouse = MouseLook(screen.get_size())
 
     hint, hint_until = MANUAL_HINT, time.time() + 10
-    ai = ai_control.AIPanel()       # AI modunun durumu (prompt kutusu, program, calistirici)
+    robot = robot_map.Robot()       # robotun kendi haritasi / hafizasi (simulasyon bilgisi yok)
+    robot.update_pose(ev.metadata["agent"]["position"], yaw, pitch)   # odometri orijini
+    ai = ai_control.AIPanel(robot)  # AI modunun durumu (prompt kutusu, program, calistirici)
+    if os.environ.get("KNOWLEDGE_TRACE"):   # opt-in: AI programlarinin LTLf izini knowledge/runtime/traces'e yaz
+        import sys as _sys
+        _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "tools"))
+        import trace_recorder
+        trace_recorder.install(ai)
     ai_mode = False
+    warned_depth = False
     no_keys = _NoKeys()
     pending = None                  # bekleyen etkilesim: 'primary' | 'drop'
     toast, toast_until = "", 0.0
     target_label, target_ok = "", False
+    held_name = ""
     frame_idx = 0
 
     def switch_mode(to_ai):
@@ -406,7 +477,7 @@ def main():
             pygame.key.set_repeat(400, 35)      # Backspace/ok tuslari basili tutulunca tekrar etsin
             hint = AI_HINT
         else:
-            if ai.running:
+            if ai.busy:
                 ai.stop("Manuel moda gecildi")
             pygame.key.stop_text_input()
             pygame.key.set_repeat()             # tekrar kapali
@@ -436,7 +507,7 @@ def main():
                     elif ai_mode:
                         # AI modu: tuslar prompt kutusuna gider
                         if e.key == pygame.K_ESCAPE:
-                            if ai.running:
+                            if ai.busy:                 # program calisiyor ya da kod uretiliyor
                                 ai.stop()
                             else:
                                 switch_mode(False)
@@ -444,8 +515,9 @@ def main():
                             prompt = ai.box.on_key(e)
                             if prompt:
                                 print("AI prompt:", prompt)
-                                ai.submit(prompt)
-                                print("Program:", ai.program_lines or ai.status)
+                                ai.submit(prompt)   # robotun haritasiyla; LLM varsa arka planda uretir
+                                if ai.status_kind == "error":
+                                    print(ai.status)
                     elif e.key == pygame.K_ESCAPE:
                         running = False
                     elif e.key == pygame.K_f:
@@ -464,6 +536,8 @@ def main():
                         house = make_simple_house(c, seed, args.room)
                         ev, yaw, pitch, bounds = load_house(c, house)
                         frame = ev.frame
+                        robot.reset()           # yeni ev = yeni harita
+                        robot.update_pose(ev.metadata["agent"]["position"], yaw, pitch)
                         mouse.reset()
                         hint_until = time.time() + 4
 
@@ -477,14 +551,14 @@ def main():
             # ---- etkilesim / nisangah sorgusu (render yok) ----
             held = ev.metadata.get("inventoryObjects", [])
             if pending:
-                toast, ev = do_interaction(c, pending)
+                toast, ev = do_interaction(c, pending, (yaw, pitch))
                 toast_until = time.time() + TOAST_SECONDS
                 pending = None
                 print(toast)
                 if ai_mode:
                     ai.last_msg = toast
             elif frame_idx % QUERY_EVERY == 0:
-                _, obj = look_target(c)
+                _, obj = look_target(c, (yaw, pitch))
                 target_label = describe_target(obj, held)
                 target_ok = obj is not None and obj["visible"]   # erisilebilir mesafede mi
             held_name = held[0]["objectType"] if held else ""
@@ -532,6 +606,19 @@ def main():
                 ev = c.step(renderImage=last, **act)
                 if act["action"].startswith("Move") and not ev.metadata["lastActionSuccess"]:
                     blocked = True
+            # ---- robotun algisi: odometri her karede; derinlik + nesne algilayici AI modunda ----
+            robot.update_pose(ev.metadata["agent"]["position"], yaw, pitch)
+            robot.held = held_name
+            if ai_mode and (intent.get("sense") or frame_idx % SENSE_EVERY == 0):
+                # 1. sahista son adim zaten ajan kamerasini cizdi; 3. sahista ayrica bir kare al
+                sev = c.step(action="Pass", renderImage=True) if third_person else ev
+                if sev.depth_frame is None:
+                    if not warned_depth:
+                        print("UYARI: derinlik goruntusu yok (renderDepthImage); harita cizilemez")
+                        warned_depth = True
+                else:
+                    robot.sense(sev.depth_frame,
+                                sim_sensors.detect_objects(sev.metadata, sev.depth_frame, yaw, pitch))
             if ai_mode:
                 ai.feedback = {"blocked": blocked}      # program, engele takildi mi diye bakar
             if third_person:
@@ -546,9 +633,9 @@ def main():
 
             frame_idx += 1
             geom = hud_bottom = overlay = None
-            if ai_mode:   # program paneli + prompt kutusu; HUD yazilari bunlarin ustune kayar
+            if ai_mode:   # kod paneli + prompt kutusu (sol alt), talimatlar (sag ust); HUD yukari kayar
                 geom = ai_control.layout(ai, screen.get_size(), font.get_linesize())
-                hud_bottom = geom[1].top - 10
+                hud_bottom = geom.panel.top - 10
                 overlay = lambda: ai_control.draw_panel(screen, font, ai, geom)
             draw(screen, frame, font, font_big, hint_until, hint, clock.get_fps(), mouse.enabled,
                  "3. sahis" if third_person else "1. sahis", ai_mode,
