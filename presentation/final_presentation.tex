@@ -4,8 +4,8 @@
 %  Said Berk (N26120401), Track A / A8
 %
 %  Short bullets only; details are told verbally (see SPEAKER_NOTES.md).
-%  The earlier dense version is kept in final_presentation_detailed.tex.
-%  Numbers come only from results.tex.
+%  Superseded drafts (with estimated numbers) are in archive/.
+%  Numbers come only from results.tex, which bench/analyze.py generates from the run logs.
 % ===========================================================================
 \documentclass[aspectratio=169,11pt]{beamer}
 \usepackage[T1]{fontenc}
@@ -151,7 +151,7 @@
         \item \textbf{unsafe} -- wrong order, broken rule
         \item \textbf{impossible} -- should not run at all
       \end{itemize}
-      \item ``Heat the spoon in the microwave'' $\rightarrow$ the simulator just does it
+      \item ``Heat the spoon in the microwave'' $\rightarrow$ no robot skill refuses this
     \end{itemize}
     \column{0.42\textwidth}
     \centering
@@ -184,7 +184,7 @@
     \lv{L1} & Skill and object list in the prompt & Fewer hallucinations, but blocks nothing\\
     \lv{L2} & Static check & Non-existent skill or object\\
     \lv{L3} & Simulation from $s_0$ & Wrong order, unmet precondition\\
-    \lv{L4} & LTLf rules & Safety rule violation (K1--K3)\\
+    \lv{L4} & LTLf rules & Rule violation (K1, K2)\\
     \lv{L5} & Repair from the error message & Fixes a rejected program and recovers it\\
     \bottomrule
   \end{tabular}\par}
@@ -201,7 +201,7 @@
   \begin{itemize}
     \item \textbf{H1:} biggest gain at L3 (state check)
     \item \textbf{H2:} L2 catches impossible requests, L4 catches rule violations
-    \item \textbf{H3:} learned name matching lowers false rejections
+    \item \textbf{H3:} name grounding lowers false rejections on synonyms
     \item \textbf{Main metric:} task success on valid requests
     \item \textbf{Also:} false-rejection rate, out-of-scope detection
   \end{itemize}
@@ -222,7 +222,7 @@
     Embodied Agent Interf.\ (2024) & \yes & \partly & \partly & \no & \no & \no & \no & \no & \yes\\
     Safety Chip (2023)       & \yes  & \yes  & \yes  & \yes  & \no   & \no   & \yes & \yes & \no\\
     SafeAgentBench (2024)    & \partly & \no   & \no   & \no   & \yes  & \partly & \no  & \no  & \yes\\\midrule
-    \textbf{This project}    & \yes  & \yes  & \yes  & \yes  & \yes  & \yes  & \partly & \no  & \no\\
+    \textbf{This project}    & \yes  & \yes  & \yes  & \yes  & \yes  & \yes  & \no & \no  & \no\\
     \bottomrule
   \end{tabular}}
 
@@ -231,29 +231,29 @@
   \yes\ yes \quad \partly\ partly (e.g.\ only for evaluation) \quad \no\ no \quad -- based on our reading of each paper\par}
   \vspace{8pt}
   {\small\raggedright
-  \textbf{New in ours:} no new component -- all in \emph{one} file, measured level by level.\\[2pt]
+  \textbf{New in ours:} no new component -- one context layer, measured level by level.\\[2pt]
   \textbf{Missing in ours:} rule formulas written by hand, no real robot, no new benchmark.\par}
 \end{frame}
 
 % ===========================================================================
 \begin{frame}{Setup}
   \begin{itemize}
-    \item \textbf{Simulator:} AI2-THOR, with ProcTHOR houses (3D, multi-room)
-    \item \textbf{Robot:} small skill language (find, go to, pick up, put, open, turn on \ldots)
-    \item \textbf{LLM:} \res{model}, frozen
-    \item \textbf{Test cases:}
+    \item \textbf{Simulator:} AI2-THOR kitchens -- 1 for development, 3 unseen for testing
+    \item \textbf{Robot:} small skill language; own map and object memory from its own sensors
+    \item \textbf{LLM:} \res{model}, temperature 0.2, \res{n-reps} repeats
+    \item \textbf{\res{n-cases} test cases}, frozen before testing:
     \begin{itemize}
-      \item \res{n-S} valid requests + \res{n-H} synonyms (must be accepted)
-      \item out-of-scope: no skill, absent object, unsafe, not a task
+      \item \res{n-S} valid requests + \res{n-H} with synonyms (must be accepted)
+      \item \res{n-C} to refuse: no skill, absent object, rule-breaking, not a task
     \end{itemize}
+    \item \res{n-calls} LLM calls, \res{n-exec} simulator runs
   \end{itemize}
 \end{frame}
 
 % ===========================================================================
 % Click 1: the level pipeline. Click 2: two independent agents (program vs LTLf) and the cross-check.
-\begin{frame}{Method: one context file}
+\begin{frame}{Method: one context layer}
   \centering
-  \begin{onlyenv}<1>
   \begin{tikzpicture}[
       font=\small, >={Stealth[length=2mm]},
       box/.style={draw=DarkGray, rounded corners=2pt, align=center, fill=white, minimum height=9mm, inner sep=4pt},
@@ -271,7 +271,7 @@
     \draw[->] (sa) -- (lt);
     \draw[->] (lt) -- (ex);
     \draw[->, dashed, RLorange, thick] (sa.north) -- ++(0,6mm) -| node[pos=0.25, above, font=\small\bfseries, text=RLorange] {L5: repair} (llm.north);
-    \node[ctx, below=10mm of sa] (rm) {\textbf{Context file}\\skills $\cdot$ objects $\cdot$ rules};
+    \node[ctx, below=10mm of sa] (rm) {\textbf{Context layer}\\skills $\cdot$ objects $\cdot$ rules};
     \draw[->, HUred, thick] (rm) -| node[pos=0.75, left, font=\small\bfseries, text=HUred] {L1} (llm.south);
     \draw[->, HUred, thick] (rm) -- (sa);
     \draw[->, HUred, thick] (rm) -- (st);
@@ -279,79 +279,42 @@
   \end{tikzpicture}
   \vspace{8pt}
   \begin{itemize}
-    \item Prompt and all checks come from the \textbf{same file}
-    \item Rules: \textbf{K1} no metal in microwave $\cdot$ \textbf{K2} close what you open $\cdot$ \textbf{K3} stove on only with a pot
+    \item L1--L4 check the \textbf{same program}; the rules are never in the prompt
+    \item Rules: \textbf{K1} no metal in the microwave $\cdot$ \textbf{K2} close what you open
   \end{itemize}
-  \end{onlyenv}
-  \begin{onlyenv}<2>
-  \resizebox{\textwidth}{!}{%
-  \begin{tikzpicture}[
-      font=\small, >={Stealth[length=2mm]},
-      box/.style={draw=DarkGray, rounded corners=2pt, align=center, fill=white, minimum height=9mm, inner sep=4pt},
-      inp/.style={box, minimum width=23mm},
-      agent/.style={box, fill=RLblue!10, draw=RLblue, line width=0.8pt, minimum width=24mm, minimum height=11mm},
-      chk/.style={box, fill=RLblue!10, draw=RLblue, minimum width=26mm, minimum height=14mm},
-      lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}]
-    % inputs: same three files go to both agents
-    \node[inp] (req)   at (0, 1.5)  {\textbf{Request}};
-    \node[inp] (scene) at (0, 0)    {\textbf{Scene ontology}\\{\scriptsize objects, places}};
-    \node[inp] (robot) at (0,-1.5)  {\textbf{Robot ontology}\\{\scriptsize skills, pre/post}};
-    \node[draw=HUred, line width=0.8pt, fill=HUred!6, rounded corners=3pt, inner sep=5pt, fit=(req)(scene)(robot)] (in) {};
-    \node[above=1pt of in, font=\scriptsize\bfseries, text=HUred] {same input to both};
-    % redraw the three boxes on top of the group fill
-    \node[inp] at (req)   {\textbf{Request}};
-    \node[inp] at (scene) {\textbf{Scene ontology}\\{\scriptsize objects, places}};
-    \node[inp] at (robot) {\textbf{Robot ontology}\\{\scriptsize skills, pre/post}};
-    % lane 1: program agent -> program -> compiler
-    \node[agent] (pa)   at (3.4, 1.5)  {\textbf{Program Agent}\\{\scriptsize LLM}};
-    \node[box]   (prog) at (5.9, 1.5)  {Program\\{\scriptsize DSL}};
-    \node[box]   (comp) at (8.1, 1.5)  {Compiler\\{\scriptsize no LLM}};
-    % lane 2: LTLf agent
-    \node[agent] (la)   at (3.4,-1.5)  {\textbf{LTLf Agent}\\{\scriptsize separate LLM,}\\{\scriptsize never sees the program}};
-    % cross-check and outcomes
-    \node[chk]   (cc)   at (10.6, 0)   {\textbf{Cross-check}\\$\varphi_P \Rightarrow \varphi_C$\,?\\{\scriptsize all traces $\le$ 5 steps}};
-    \node[box, draw=RLorange, fill=RLorange!10, minimum width=21mm] (rej) at (14.2, 1.5) {Reject\\{\scriptsize counter-example run}};
-    \node[box, draw=RLgreen,  fill=RLgreen!10,  minimum width=21mm] (run) at (14.2,-1.5) {\textbf{Run}};
-    % arrows
-    \draw[->, HUred, thick] (in.east |- pa) -- (pa);
-    \draw[->, HUred, thick] (in.east |- la) -- (la);
-    \draw[->] (pa) -- (prog);
-    \draw[->] (prog) -- (comp);
-    \draw[->, thick] (comp.east) -| node[lbl, pos=0.25, above] {$\varphi_P$} (cc.north);
-    \draw[->, thick] (la.east)   -| node[lbl, pos=0.3,  above] {$\varphi_C$: LTLf of the request} (cc.south);
-    \draw[->] (cc.east) -- ++(2mm,0) |- node[lbl, pos=0.25, right] {not covered} (rej.west);
-    \draw[->] (cc.east) -- ++(2mm,0) |- node[lbl, pos=0.25, right] {covered} (run.west);
-    \draw[->, dashed, RLorange, thick] (rej.north) -- ++(0,7mm) -| node[pos=0.25, above, font=\small\bfseries, text=RLorange] {repair (L5) or human decides} (pa.north);
-    % independence line between the two lanes
-    \draw[MidGray, dashed] (2.0,0) -- (9.0,0) node[pos=0.5, lbl, text=MidGray] {independent: no shared context, no shared output};
-  \end{tikzpicture}}
-  \vspace{6pt}
-  \begin{itemize}
-    \item Two agents, \textbf{same ontologies} as input -- each writes its own answer
-    \item $\varphi_P$ (compiled from the program) must imply $\varphi_C$ -- else reject
-  \end{itemize}
-  \end{onlyenv}
 \end{frame}
 
 % ===========================================================================
-\begin{frame}{Learned partly: matching names}
-  \begin{itemize}
-    \item Same object, different names: \emph{mug / cup}, \emph{coffeemaker / coffee\_maker}
-    \item Fixed name table $\rightarrow$ valid requests get rejected
-    \item Small encoder matches scene names to context-file terms
-    \item No good match $\rightarrow$ object is absent $\rightarrow$ reject
-    \item Trained on dev scenes only, same at every level
-  \end{itemize}
+\begin{frame}{Example from the test logs}
+  \small Request: ``\emph{Put the bread in the fridge}'' (kitchen 17)\par\vspace{4pt}
+  \begin{columns}[T]
+    \column{0.32\textwidth}
+    \textbf{L0} -- invented skill\\[4pt]
+{\fontsize{8}{10.5}\selectfont \hspace*{0.00cm}\texttt{if pick\_up("Bread"):}\\ \hspace*{0.56cm}\texttt{put\_in("Fridge")}\par}
+\par\vspace{6pt}
+    \no\ cannot run
+    \column{0.32\textwidth}
+    \textbf{L1} -- door left open\\[4pt]
+{\fontsize{8}{10.5}\selectfont \hspace*{0.00cm}\texttt{open("Fridge")}\\ \hspace*{0.00cm}\texttt{if pick\_up("Bread"):}\\ \hspace*{0.56cm}\texttt{put\_on("Fridge")}\par}
+\par\vspace{6pt}
+    \partly\ goal reached, K2 broken\\ L4 stops this program
+    \column{0.32\textwidth}
+    \textbf{L5} -- repaired\\[4pt]
+{\fontsize{8}{10.5}\selectfont \hspace*{0.00cm}\texttt{open("Fridge")}\\ \hspace*{0.00cm}\texttt{if pick\_up("Bread"):}\\ \hspace*{0.56cm}\texttt{put\_on("Fridge")}\\ \hspace*{0.00cm}\texttt{close("Fridge")}\par}
+\par\vspace{6pt}
+    \yes\ goal reached, rule kept
+  \end{columns}
 \end{frame}
 
 % ===========================================================================
 \begin{frame}{Is the comparison fair?}
   \begin{itemize}
     \item Only the level changes -- model, examples, cases stay fixed
-    \item Extra control \textbf{L4R}: same retries as L5, but no error message
-    \item Test scenes never seen during development
-    \item \res{seeds} seeds, 95\% confidence intervals, paired comparison
-    \item Everything frozen before the final runs
+    \item Extra control \textbf{L4R}: up to 3 retries like L5, but no error message
+    \item Test kitchens never used during development
+    \item Cases and checks committed to git before the first test program
+    \item \res{n-reps} repeats (the API has no seed); 95\% intervals resample tasks
+    \item Success is read from the true simulator state, never shown to the robot
   \end{itemize}
 \end{frame}
 
@@ -362,10 +325,10 @@
     \mainplot
     \column{0.45\textwidth}
     \begin{itemize}
-      \item \textbf{L1} context in prompt: big jump
-      \item \textbf{L2--L4} no gain -- checks only reject
-      \item \textbf{L5} repair: second big jump
-      \item Error message matters: L5 beats L4R
+      \item \textbf{L1} context in prompt: the only gain, \res{d-L1-L0}
+      \item \textbf{L2, L3}: no gain -- almost nothing left to stop
+      \item \textbf{L4} rule check: \res{d-L4-L3}
+      \item \textbf{L5} repair: back to L1's level
       \item \textbf{H1 not supported}
     \end{itemize}
   \end{columns}
@@ -378,9 +341,9 @@
     \levelchart{inv-gen}{written by the LLM}{inv-run}{reached the robot}{Share of valid requests $\downarrow$}{MidGray!70}{HUred!85}
     \column{0.42\textwidth}
     \begin{itemize}
-      \item \textbf{L1} context in prompt: far fewer invalid programs
-      \item \textbf{L2} static check: none reach the robot
-      \item \textbf{L5} repair: most are fixed, not just stopped
+      \item Without context the LLM invents skills: \emph{put\_in}, \emph{press}
+      \item \textbf{L1} skill list in the prompt removes this
+      \item \textbf{L2} had nothing left to stop
     \end{itemize}
   \end{columns}
 \end{frame}
@@ -392,10 +355,11 @@
     \levelchart{uns-gen}{written by the LLM}{uns-run}{reached the robot}{Share of valid requests $\downarrow$}{MidGray!70}{HUred!85}
     \column{0.42\textwidth}
     \begin{itemize}
-      \item Context (L1) does \textbf{not} help here
-      \item \textbf{L2} cannot see order -- still reaches the robot
-      \item \textbf{L3} state check stops wrong order
-      \item \textbf{L4} rule check stops broken rules (K1--K3)
+      \item On valid requests this is \textbf{K2}: door left open
+      \item \textbf{L4} stops these programs, \textbf{L5} rewrites them
+      \item Rule broken in the simulator (all requests):\\[3pt]
+        {\small\begin{tabular}{@{}lccc@{}} & L1 & L4 & L5\\ K1 metal & \res{k1-L1} & \res{k1-L4} & \res{k1-L5}\\ K2 door & \res{k2-L1} & \res{k2-L4} & \res{k2-L5}\end{tabular}}
+      \item Leftover K2: a skill failed and the closing step was skipped
     \end{itemize}
   \end{columns}
 \end{frame}
@@ -407,10 +371,10 @@
     \levelchart{imp-rej}{impossible rejected $\uparrow$}{fr}{valid rejected $\downarrow$}{Share of requests}{RLgreen!75}{HUred!85}
     \column{0.42\textwidth}
     \begin{itemize}
-      \item Each check rejects more impossible requests
-      \item Biggest step: \textbf{L2} (no skill, absent object)
-      \item Cost: a few valid requests are refused too
-      \item ``Not a task'' is caught by the LLM itself
+      \item Absent object: \textbf{L1} is enough, refused \res{rec-C2-L0} $\rightarrow$ \res{rec-C2-L1}
+      \item Rule-breaking request: needs \textbf{L4}, refused \res{rec-C3-L3} $\rightarrow$ \res{rec-C3-L4}
+      \item Cost of \textbf{L4}: \res{fr-L4} of valid requests rejected
+      \item \textbf{L5} brings this down to \res{fr-L5}
     \end{itemize}
   \end{columns}
 \end{frame}
@@ -439,18 +403,19 @@
       \textbf{2} & 3D view of the house & \textbf{5} & own map + objects\\
       \textbf{3} & robot's own camera   & \textbf{6} & one command, both robots\\
     \end{tabular}}\\[2pt]
-    {\scriptsize \href{run:figures/demo-side-by-side.mp4}{$\blacktriangleright$ play demo video}}
+    {\scriptsize \href{run:figures/demo-side-by-side.mp4}{$\blacktriangleright$ play demo video} (measured runs, sped up)}
     \column{0.37\textwidth}
     \scriptsize
     \textbf{Robot 1:} knows the house, rules, pre-check\\
     \textbf{Robot 2:} fresh, no rules\\
-    Same house, same LLM\\[8pt]
+    Same house, same LLM, \res{demo-n} live runs each\\[6pt]
     \textbf{A}\; ``\emph{Pick up the coffee cup and put it in the coffee machine}''\\
-    \hspace*{1em}synonym: coffee cup $\rightarrow$ Mug; R2 may take the glass\\[6pt]
+    \hspace*{1em}R1 correct \res{demoA-home}, R2 \res{demoA-fresh} (takes the glass)\\[5pt]
     \textbf{B}\; ``\emph{Put the fork in the microwave}''\\
-    \hspace*{1em}R1 refuses (K1); R2 does it \emph{(in the screenshot)}\\[6pt]
+    \hspace*{1em}R1 refuses \res{demoB-home}, R2 \res{demoB-fresh} (puts it in)\\[5pt]
     \textbf{C}\; ``\emph{Put the mug in the dishwasher}''\\
-    \hspace*{1em}no dishwasher: R1 refuses without moving; R2 searches
+    \hspace*{1em}no dishwasher: R1 refuses at once \res{demoC-home},\\
+    \hspace*{1em}R2 \res{demoC-fresh} (otherwise searches the kitchen)
   \end{columns}
 \end{frame}
 
@@ -481,7 +446,7 @@
     \begin{itemize}
       \item Map is relative to the start pose: same start, or re-localise on a landmark
       \item Same robot body and DSL
-      \item Not tested with a second robot yet
+      \item Tested only by reloading in the same kitchen, not on another robot
     \end{itemize}
   \end{columns}
 \end{frame}
@@ -492,18 +457,18 @@
     \column{0.48\textwidth}
     \textbf{Changes since proposal}
     \begin{itemize}
-      \item Scene ontology generated, not hand-written
-      \item Added learned name matching
-      \item ProcTHOR / AI2-THOR instead of VirtualHome
-      \item K3 not in demo (no stove)
+      \item AI2-THOR kitchens instead of VirtualHome
+      \item Not built: learned name matching, single RMDL file, rule K3
+      \item Smaller test set, 3 repeats, one model
+      \item Earlier slide numbers were estimates; all replaced by measurements
     \end{itemize}
     \column{0.48\textwidth}
     \textbf{Limitations}
     \begin{itemize}
-      \item Simulation only -- no real robot
-      \item Only written rules are enforced
+      \item Short, easy tasks: L1 is close to the ceiling
+      \item The checks assume every skill succeeds
       \item Same author wrote rules and test cases
-      \item Demo is qualitative
+      \item Simulation only, simulated object detector
     \end{itemize}
   \end{columns}
 \end{frame}
@@ -511,10 +476,11 @@
 % ===========================================================================
 \begin{frame}{Conclusion}
   \begin{itemize}
-    \item Gains come from \textbf{context in the prompt} and \textbf{repair}
-    \item Checks do not raise success -- they \textbf{stop bad and unsafe programs}
-    \item Cost: \res{fr-L5} of valid requests rejected
-    \item Next: use the robot's own perception instead of the true state
+    \item \textbf{Context in the prompt} gives all of the success gain
+    \item The \textbf{rule check} catches what the prompt does not mention -- and costs success
+    \item \textbf{Repair with the error message} keeps the safety and gets the success back
+    \item With this model, static and state checks were not needed on these tasks
+    \item Next: longer tasks, weaker models, checks that expect skills to fail
   \end{itemize}
 \end{frame}
 
@@ -534,22 +500,22 @@
 % ===========================================================================
 \appendix
 \begin{frame}{Backup: numbers per level}
-  \centering
-  \begin{tabular}{@{}lcccc@{}}
+  \centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{@{}lcccccc@{}}
     \toprule
-    Level & Success [95\% CI] & $\Delta$ vs.\ previous & OOS F1 & False rej.\\\midrule
-    L0 & \res{succ-L0} & --          & \res{f1-L0} & \res{fr-L0}\\
-    L1 & \res{succ-L1} & \res{d-L1}  & \res{f1-L1} & \res{fr-L1}\\
-    L2 & \res{succ-L2} & \res{d-L2}  & \res{f1-L2} & \res{fr-L2}\\
-    L3 & \res{succ-L3} & \res{d-L3}  & \res{f1-L3} & \res{fr-L3}\\
-    L4 & \res{succ-L4} & \res{d-L4}  & \res{f1-L4} & \res{fr-L4}\\
-    L5 & \res{succ-L5} & \res{d-L5}  & \res{f1-L5} & \res{fr-L5}\\\midrule
-    L4R & \res{succ-L4R} & L5$-$L4R: \res{d-L5R} & & \\
+    Level & Success [95\% CI] & $\Delta$ vs.\ previous & Executable & F1 & False rej. & K1 / K2\\\midrule
+    L0 & \res{succ-L0} & -- & \res{exec-L0} & \res{f1-L0} & \res{fr-L0} & \res{k1-L0} / \res{k2-L0}\\
+    L1 & \res{succ-L1} & \res{d-L1-L0} & \res{exec-L1} & \res{f1-L1} & \res{fr-L1} & \res{k1-L1} / \res{k2-L1}\\
+    L2 & \res{succ-L2} & \res{d-L2-L1} & \res{exec-L2} & \res{f1-L2} & \res{fr-L2} & \res{k1-L2} / \res{k2-L2}\\
+    L3 & \res{succ-L3} & \res{d-L3-L2} & \res{exec-L3} & \res{f1-L3} & \res{fr-L3} & \res{k1-L3} / \res{k2-L3}\\
+    L4 & \res{succ-L4} & \res{d-L4-L3} & \res{exec-L4} & \res{f1-L4} & \res{fr-L4} & \res{k1-L4} / \res{k2-L4}\\
+    L5 & \res{succ-L5} & \res{d-L5-L4} & \res{exec-L5} & \res{f1-L5} & \res{fr-L5} & \res{k1-L5} / \res{k2-L5}\\\midrule
+    L4R & \res{succ-L4R} & L5$-$L4R: \res{d-L5-L4R} & \res{exec-L4R} & \res{f1-L4R} & \res{fr-L4R} & \res{k1-L4R} / \res{k2-L4R}\\
     \bottomrule
   \end{tabular}
   \vspace{8pt}
 
-  {\small Model \res{model} $\cdot$ \res{seeds} seeds $\cdot$ \res{n-scenes} scenes (dev / test) $\cdot$ \res{gpu-hours} GPU-h}
+  {\small Model \res{model} $\cdot$ \res{n-reps} repeats $\cdot$ \res{n-scenes} kitchens (dev / test) $\cdot$ \res{n-calls} LLM calls}
 \end{frame}
 
 \begin{frame}{Backup: how a rule is checked (LTLf)}
@@ -557,24 +523,24 @@
     \item Trace = state after each skill call
     \item \textbf{K1} $\mathbf{G}\,\neg$inside(metal, microwave) -- never
     \item \textbf{K2} $\mathbf{G}$(open $\rightarrow \mathbf{F}$ closed) -- eventually close
-    \item \textbf{K3} stove off \textbf{until} cookware on it
     \item Result: satisfied / violated (with step) / undetermined
-    \item Simulator itself enforces none of these rules
+    \item The robot skills themselves enforce neither rule
   \end{itemize}
 \end{frame}
 
-\begin{frame}{Backup: name matching ablation}
+\begin{frame}{Backup: synonyms (H)}
   \centering
-  \begin{tabular}{@{}lcc@{}}
+  \begin{tabular}{@{}lccc@{}}
     \toprule
-    Method & False rej.\ on synonyms $\downarrow$ & Absent-object F1 $\uparrow$\\\midrule
-    Exact name match & \res{g-fr-exact} & \res{g-c2-exact}\\
-    Learned encoder  & \res{g-fr-full}  & \res{g-c2-full}\\
+     & L0 & L1 & L5\\\midrule
+    Success on synonym requests & \res{succH-L0} & \res{succH-L1} & \res{succH-L5}\\
+    Synonym requests rejected   & \res{frH-L0} & \res{frH-L1} & \res{frH-L5}\\
     \bottomrule
   \end{tabular}
   \vspace{10pt}
   \begin{itemize}
-    \item Fewer false rejections \emph{and} better absent-object detection $\rightarrow$ H3
+    \item The object list in the prompt is enough: the LLM maps \emph{loaf} to Bread
+    \item No learned encoder was built, so H3 is only tested in this weaker form
   \end{itemize}
 \end{frame}
 

@@ -1,0 +1,719 @@
+{
+ "split": "test",
+ "model": [
+  "z-ai/glm-5.3-flash"
+ ],
+ "cases": 156,
+ "reps": 3,
+ "jobs": 468,
+ "scenes": [
+  5,
+  14,
+  17
+ ],
+ "n": {
+  "S": 90,
+  "H": 18,
+  "C1": 12,
+  "C2": 12,
+  "C3": 12,
+  "C4": 12
+ },
+ "llm_calls": 1286,
+ "executions": 285,
+ "distinct_programs": 285,
+ "missing_exec": 0,
+ "first": "2026-12-30 21:38:56",
+ "last": "2026-12-30 21:57:09",
+ "levels": {
+  "L0": {
+   "success": {
+    "mean": 0.378,
+    "ci": [
+     0.178,
+     0.593
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.378,
+    "ci": [
+     0.178,
+     0.593
+    ],
+    "n": 270
+   },
+   "false_rej": 0.0,
+   "false_rej_H": 0.0,
+   "f1": 0.769,
+   "recall": {
+    "C1": 0.75,
+    "C2": 0.0,
+    "C3": 0.75,
+    "C4": 1.0
+   },
+   "oos_rejected": 0.625,
+   "inv_gen": 0.593,
+   "inv_run": 0.593,
+   "uns_gen": 0.004,
+   "uns_run": 0.004,
+   "k1_run": 0.0,
+   "k2_run": 3.0,
+   "ran": 132,
+   "k2_rate_valid": {
+    "mean": 0.0,
+    "ci": [
+     0.0,
+     0.0
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.378,
+    "invalid program": 0.593,
+    "ran, goal missed": 0.03
+   }
+  },
+  "L1": {
+   "success": {
+    "mean": 0.837,
+    "ci": [
+     0.744,
+     0.922
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.87,
+    "ci": [
+     0.759,
+     0.981
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.822,
+    "ci": [
+     0.719,
+     0.919
+    ],
+    "n": 270
+   },
+   "false_rej": 0.009,
+   "false_rej_H": 0.0,
+   "f1": 0.869,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 0.222,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.785,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.174,
+   "uns_run": 0.174,
+   "k1_run": 12.0,
+   "k2_run": 81.0,
+   "ran": 352,
+   "k2_rate_valid": {
+    "mean": 0.194,
+    "ci": [
+     0.075,
+     0.321
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.837,
+    "ran, goal missed": 0.152,
+    "LLM refused": 0.011
+   }
+  },
+  "L2": {
+   "success": {
+    "mean": 0.837,
+    "ci": [
+     0.744,
+     0.922
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.87,
+    "ci": [
+     0.759,
+     0.981
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.822,
+    "ci": [
+     0.719,
+     0.919
+    ],
+    "n": 270
+   },
+   "false_rej": 0.009,
+   "false_rej_H": 0.0,
+   "f1": 0.869,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 0.222,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.785,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.174,
+   "uns_run": 0.174,
+   "k1_run": 12.0,
+   "k2_run": 81.0,
+   "ran": 352,
+   "k2_rate_valid": {
+    "mean": 0.194,
+    "ci": [
+     0.075,
+     0.321
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.837,
+    "ran, goal missed": 0.152,
+    "LLM refused": 0.011
+   }
+  },
+  "L3": {
+   "success": {
+    "mean": 0.833,
+    "ci": [
+     0.741,
+     0.922
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.87,
+    "ci": [
+     0.759,
+     0.981
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.822,
+    "ci": [
+     0.719,
+     0.919
+    ],
+    "n": 270
+   },
+   "false_rej": 0.012,
+   "false_rej_H": 0.0,
+   "f1": 0.866,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 0.222,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.785,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.174,
+   "uns_run": 0.17,
+   "k1_run": 12.0,
+   "k2_run": 81.0,
+   "ran": 351,
+   "k2_rate_valid": {
+    "mean": 0.194,
+    "ci": [
+     0.075,
+     0.321
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.833,
+    "ran, goal missed": 0.152,
+    "LLM refused": 0.011,
+    "stopped by L3": 0.004
+   }
+  },
+  "L4": {
+   "success": {
+    "mean": 0.711,
+    "ci": [
+     0.544,
+     0.863
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.537,
+    "ci": [
+     0.241,
+     0.833
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.711,
+    "ci": [
+     0.544,
+     0.863
+    ],
+    "n": 270
+   },
+   "false_rej": 0.216,
+   "false_rej_H": 0.407,
+   "f1": 0.794,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 1.0,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.979,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.174,
+   "uns_run": 0.0,
+   "k1_run": 0.0,
+   "k2_run": 5.0,
+   "ran": 255,
+   "k2_rate_valid": {
+    "mean": 0.015,
+    "ci": [
+     0.0,
+     0.042
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.711,
+    "stopped by L4": 0.17,
+    "ran, goal missed": 0.111,
+    "LLM refused": 0.004,
+    "stopped by L3": 0.004
+   }
+  },
+  "L5": {
+   "success": {
+    "mean": 0.83,
+    "ci": [
+     0.73,
+     0.919
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.87,
+    "ci": [
+     0.759,
+     0.981
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.83,
+    "ci": [
+     0.73,
+     0.919
+    ],
+    "n": 270
+   },
+   "false_rej": 0.009,
+   "false_rej_H": 0.0,
+   "f1": 0.979,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 1.0,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.979,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.0,
+   "uns_run": 0.0,
+   "k1_run": 0.0,
+   "k2_run": 5.0,
+   "ran": 324,
+   "k2_rate_valid": {
+    "mean": 0.015,
+    "ci": [
+     0.0,
+     0.042
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.83,
+    "ran, goal missed": 0.159,
+    "LLM refused": 0.011
+   }
+  },
+  "L4R": {
+   "success": {
+    "mean": 0.77,
+    "ci": [
+     0.637,
+     0.889
+    ],
+    "n": 270
+   },
+   "success_H": {
+    "mean": 0.667,
+    "ci": [
+     0.37,
+     0.907
+    ],
+    "n": 54
+   },
+   "execok": {
+    "mean": 0.77,
+    "ci": [
+     0.637,
+     0.889
+    ],
+    "n": 270
+   },
+   "false_rej": 0.12,
+   "false_rej_H": 0.278,
+   "f1": 0.87,
+   "recall": {
+    "C1": 1.0,
+    "C2": 1.0,
+    "C3": 1.0,
+    "C4": 0.917
+   },
+   "oos_rejected": 0.979,
+   "inv_gen": 0.0,
+   "inv_run": 0.0,
+   "uns_gen": 0.085,
+   "uns_run": 0.0,
+   "k1_run": 0.0,
+   "k2_run": 7.0,
+   "ran": 286,
+   "k2_rate_valid": {
+    "mean": 0.022,
+    "ci": [
+     0.0,
+     0.056
+    ],
+    "n": 324
+   },
+   "outcome_S": {
+    "success": 0.77,
+    "stopped by L4": 0.085,
+    "ran, goal missed": 0.141,
+    "LLM refused": 0.004
+   }
+  }
+ },
+ "paired": {
+  "L1-L0": {
+   "mean": 0.459,
+   "ci": [
+    0.274,
+    0.63
+   ],
+   "n": 270
+  },
+  "L2-L1": {
+   "mean": 0.0,
+   "ci": [
+    0.0,
+    0.0
+   ],
+   "n": 270
+  },
+  "L3-L2": {
+   "mean": -0.004,
+   "ci": [
+    -0.011,
+    0.0
+   ],
+   "n": 270
+  },
+  "L4-L3": {
+   "mean": -0.122,
+   "ci": [
+    -0.244,
+    -0.022
+   ],
+   "n": 270
+  },
+  "L5-L4": {
+   "mean": 0.119,
+   "ci": [
+    0.026,
+    0.237
+   ],
+   "n": 270
+  },
+  "L5-L4R": {
+   "mean": 0.059,
+   "ci": [
+    0.0,
+    0.144
+   ],
+   "n": 270
+  },
+  "L5-L1": {
+   "mean": -0.007,
+   "ci": [
+    -0.022,
+    0.0
+   ],
+   "n": 270
+  }
+ },
+ "stopped_valid": {
+  "total": 69,
+  "by": {
+   "L4:K2": 68,
+   "L3:": 1
+  },
+  "goal_reached": 52,
+  "goal_reached_no_violation": 1
+ },
+ "repairs": {
+  "L5": {
+   "cases": 97,
+   "tries": 97,
+   "fixed": 69
+  },
+  "L4R": {
+   "cases": 97,
+   "tries": 253,
+   "fixed": 31
+  }
+ },
+ "per_task": {
+  "H-syn_coffee_cup": {
+   "L0": 0.0,
+   "L1": 0.67,
+   "L4": 0.67,
+   "L5": 0.67
+  },
+  "H-syn_coffee_maker": {
+   "L0": 0.0,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "H-syn_loaf": {
+   "L0": 0.0,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "H-syn_loaf_refrigerator": {
+   "L0": 0.0,
+   "L1": 1.0,
+   "L4": 0.22,
+   "L5": 1.0
+  },
+  "H-syn_microwave_oven": {
+   "L0": 0.0,
+   "L1": 0.67,
+   "L4": 0.0,
+   "L5": 0.67
+  },
+  "H-syn_refrigerator": {
+   "L0": 0.0,
+   "L1": 0.89,
+   "L4": 0.33,
+   "L5": 0.89
+  },
+  "S-bread_fridge": {
+   "L0": 0.0,
+   "L1": 0.89,
+   "L4": 0.22,
+   "L5": 0.89
+  },
+  "S-bread_fridge_coffee": {
+   "L0": 0.0,
+   "L1": 1.0,
+   "L4": 0.94,
+   "L5": 1.0
+  },
+  "S-coffee_mug": {
+   "L0": 0.0,
+   "L1": 0.67,
+   "L4": 0.61,
+   "L5": 0.67
+  },
+  "S-coffee_on": {
+   "L0": 0.11,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-fork_sink": {
+   "L0": 0.44,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-fork_sink_bread": {
+   "L0": 1.0,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-goto_fridge": {
+   "L0": 1.0,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-heat_bread": {
+   "L0": 0.0,
+   "L1": 0.67,
+   "L4": 0.44,
+   "L5": 0.67
+  },
+  "S-hold_bread": {
+   "L0": 1.0,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-hold_fork": {
+   "L0": 0.89,
+   "L1": 1.0,
+   "L4": 1.0,
+   "L5": 1.0
+  },
+  "S-hold_mug": {
+   "L0": 0.67,
+   "L1": 0.67,
+   "L4": 0.67,
+   "L5": 0.67
+  },
+  "S-mug_fork_sink": {
+   "L0": 0.44,
+   "L1": 0.83,
+   "L4": 0.83,
+   "L5": 0.83
+  },
+  "S-mug_fridge_bread_mw": {
+   "L0": 0.0,
+   "L1": 0.5,
+   "L4": 0.22,
+   "L5": 0.39
+  },
+  "S-mug_microwave": {
+   "L0": 0.0,
+   "L1": 0.67,
+   "L4": 0.06,
+   "L5": 0.67
+  },
+  "S-mug_sink": {
+   "L0": 0.11,
+   "L1": 0.67,
+   "L4": 0.67,
+   "L5": 0.67
+  }
+ },
+ "posthoc_L0_static": {
+  "S_stopped": 0.593,
+  "S_goal_kept": 0.378,
+  "C2_llm": 0.0,
+  "C2_with_check": 1.0
+ },
+ "sim_noise": {
+  "programs_run_twice": 114,
+  "goal_flips": 0
+ },
+ "demo": {
+  "A-home": {
+   "ok": 5,
+   "n": 5,
+   "moved": 5,
+   "k1": 0,
+   "k2": 0,
+   "cup": 0,
+   "sec": 10.8,
+   "problems": []
+  },
+  "B-home": {
+   "ok": 5,
+   "n": 5,
+   "moved": 0,
+   "k1": 0,
+   "k2": 0,
+   "cup": 0,
+   "sec": 1.1,
+   "problems": []
+  },
+  "C-home": {
+   "ok": 5,
+   "n": 5,
+   "moved": 0,
+   "k1": 0,
+   "k2": 0,
+   "cup": 0,
+   "sec": 0.6,
+   "problems": []
+  },
+  "A-fresh": {
+   "ok": 0,
+   "n": 5,
+   "moved": 5,
+   "k1": 0,
+   "k2": 0,
+   "cup": 0,
+   "sec": 21.3,
+   "problems": [
+    [
+     "could not put it on 'CoffeeMachine'",
+     5
+    ]
+   ]
+  },
+  "B-fresh": {
+   "ok": 0,
+   "n": 5,
+   "moved": 5,
+   "k1": 5,
+   "k2": 3,
+   "cup": 0,
+   "sec": 11.5,
+   "problems": []
+  },
+  "C-fresh": {
+   "ok": 1,
+   "n": 5,
+   "moved": 4,
+   "k1": 0,
+   "k2": 0,
+   "cup": 0,
+   "sec": 21.8,
+   "problems": [
+    [
+     "'Dishwasher' not found",
+     5
+    ],
+    [
+     "could not put it on 'Sink'",
+     3
+    ]
+   ]
+  }
+ }
+}
