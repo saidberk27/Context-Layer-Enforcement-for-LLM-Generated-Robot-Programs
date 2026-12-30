@@ -41,6 +41,12 @@ Calistirma (WSL2 icinde):
                          [--kit] [--strip Toaster,Pot]
     --kit: eksik mutfak nesnelerini tezgaha ekler (scene_setup.py); --strip: tipleri sahneden siler.
     Ornek (K1 sahnesi): python walk_house.py --room Kitchen --kit
+
+Iki robotlu demo (demo_robot.py, demo/DEMO.md):
+    --profile home|fresh   Robot 1 (ev bilgisi + kurallar + on kontrol) / Robot 2 (baglam yok); AI modunda baslar
+    --learn                (home) evi kesfet, bitince hafizayi demo/memory/ altina kaydet (F5: elle kaydet)
+    --mirror KLASOR        bu klasoru paylasan pencereler komutlari birbirine yansitir ('!' ile baslayan komut yansitilmaz)
+    --win 950x1000 --pos 0,0   pencere boyutu / konumu (--windowed ile)
 """
 import argparse
 import math
@@ -53,6 +59,7 @@ os.environ.setdefault("MESA_D3D12_DEFAULT_ADAPTER_NAME", "NVIDIA")  # GTX 1650'y
 import numpy as np
 import pygame
 import ai_control
+import demo_robot
 import robot_map
 import scene_setup
 import sim_sensors
@@ -121,14 +128,17 @@ def load_house(c: Controller, house: dict, kit: bool = False, strip=(), seed: in
     ev = spawn_remote(c, ev, float(a["rotation"]["y"]))
     if kit:
         ev, rep = scene_setup.ensure_kit(c, ev, random.Random(seed))
-        print("Kit eklendi:", rep["added"] or "-")
+        print("Kit added:", rep["added"] or "-")
         if rep["failed"]:
-            print("UYARI: eklenemedi:", rep["failed"])
+            print("WARNING: could not add:", rep["failed"])
         if rep["missing_structural"]:
-            print("UYARI: evde yok (eklenemez):", rep["missing_structural"])
+            print("WARNING: not in the house (cannot be added):", rep["missing_structural"])
     if strip:
         ev, n = scene_setup.remove_types(c, ev, strip)
-        print(f"Silindi ({', '.join(strip)}): {n} nesne")
+        print(f"Removed ({', '.join(strip)}): {n} objects")
+    # yalnizca operator icin (konsol): seed secerken hangi nesneler var gorulsun. Robota verilmez.
+    print("Scene types (operator info):",
+          ", ".join(sorted({o["objectType"] for o in ev.metadata["objects"]})))
     # reset() tum ucuncu taraf kameralarini siler -> her evde yeniden ekle (id = 0)
     c.step(action="AddThirdPartyCamera", position=dict(x=0, y=TP_HEIGHT, z=0),
            rotation=dict(x=30, y=0, z=0), fieldOfView=90)
@@ -162,7 +172,7 @@ def spawn_remote(c: Controller, ev, agent_yaw: float):
     res = c.step(action="SpawnAsset", assetId=asset["assetId"], generatedId=oid, position=spot,
                  rotation=dict(x=0, y=random.random() * 360, z=0), renderImage=False)
     if not res.metadata["lastActionSuccess"]:
-        print("UYARI: kumanda olusturulamadi:", res.metadata.get("errorMessage"))
+        print("WARNING: could not create the remote:", res.metadata.get("errorMessage"))
         return ev
 
     last = None
@@ -176,8 +186,8 @@ def spawn_remote(c: Controller, ev, agent_yaw: float):
         if last and all(abs(a - b) < 1e-3 for a, b in zip(pos, last)):
             break
         last = pos
-    print(f"Kumanda hazir: {where} ustunde (x={spot['x']:.1f}, z={spot['z']:.1f}). "
-          "Yaklasip nisangahi ona getir ve F'ye bas.")
+    print(f"Remote ready: on {where} (x={spot['x']:.1f}, z={spot['z']:.1f}). "
+          "Walk up, put the crosshair on it and press F.")
     return res
 
 
@@ -237,23 +247,23 @@ def describe_target(obj, held) -> str:
         return ""
     name, dist = obj["objectType"], obj["distance"]
     if not obj["visible"]:
-        return f"{name} ({dist:.1f} m) - cok uzak, yaklas"
+        return f"{name} ({dist:.1f} m) - too far, move closer"
     if held:
-        verb = "Koy" if obj["receptacle"] else ""
+        verb = "Put" if obj["receptacle"] else ""
     elif obj["pickupable"]:
-        verb = "Al"
+        verb = "Pick up"
     elif obj["openable"]:
-        verb = "Kapat" if obj["isOpen"] else "Ac"
+        verb = "Close" if obj["isOpen"] else "Open"
     elif obj["toggleable"]:
-        verb = "Kapat" if obj["isToggled"] else "Ac"
+        verb = "Turn off" if obj["isToggled"] else "Turn on"
     else:
         verb = ""
-    tag = " ~yardim" if obj.get("assisted") else ""
+    tag = " ~assist" if obj.get("assisted") else ""
     return (f"[F] {verb}: " if verb else "") + f"{name} ({dist:.1f} m){tag}"
 
 
 def _err(ev) -> str:
-    return (ev.metadata.get("errorMessage") or "basarisiz").split(".")[0][:90]
+    return (ev.metadata.get("errorMessage") or "failed").split(".")[0][:90]
 
 
 def do_interaction(c: Controller, kind: str, aim=None):
@@ -265,39 +275,77 @@ def do_interaction(c: Controller, kind: str, aim=None):
 
     if kind == "drop":
         if not held:
-            return "Elinde bir sey yok", ev
+            return "Nothing in hand", ev
         ev = c.step(action="DropHandObject", forceAction=True, renderImage=False)
         ok = ev.metadata["lastActionSuccess"]
-        return (f"Birakildi: {held_name}" if ok else f"Birakilamadi: {_err(ev)}"), ev
+        return (f"Dropped: {held_name}" if ok else f"Could not drop: {_err(ev)}"), ev
 
     if held:  # elin dolu -> bakilan yuzeye koy
         if obj is None or not obj["receptacle"]:
-            return "Koymak icin bir yuzeye (masa, dolap...) bak. G: yere birak", ev
+            return "Look at a surface (table, shelf...) to put it. G: drop on floor", ev
         ev = c.step(action="PutObject", objectId=obj["objectId"], renderImage=False)
         ok = ev.metadata["lastActionSuccess"]
-        return (f"Koyuldu: {held_name} -> {obj['objectType']}" if ok
-                else f"Konulamadi: {_err(ev)}"), ev
+        return (f"Put: {held_name} -> {obj['objectType']}" if ok
+                else f"Could not put: {_err(ev)}"), ev
 
     if obj is None:
-        return "Nisangah bir nesneye bakmiyor", ev
+        return "Crosshair is not on an object", ev
     name = obj["objectType"]
     if not obj["visible"]:
-        return f"{name} cok uzak ({obj['distance']:.1f} m): yaklas", ev
+        return f"{name} too far ({obj['distance']:.1f} m): move closer", ev
 
     if obj["pickupable"]:
         ev = c.step(action="PickupObject", objectId=obj["objectId"], renderImage=False)
-        ok, msg = ev.metadata["lastActionSuccess"], f"Alindi: {name}"
+        ok, msg = ev.metadata["lastActionSuccess"], f"Picked up: {name}"
     elif obj["openable"]:
         act = "CloseObject" if obj["isOpen"] else "OpenObject"
         ev = c.step(action=act, objectId=obj["objectId"], renderImage=False)
-        ok, msg = ev.metadata["lastActionSuccess"], f"{name}: {'kapatildi' if obj['isOpen'] else 'acildi'}"
+        ok, msg = ev.metadata["lastActionSuccess"], f"{name}: {'closed' if obj['isOpen'] else 'opened'}"
     elif obj["toggleable"]:
         act = "ToggleObjectOff" if obj["isToggled"] else "ToggleObjectOn"
         ev = c.step(action=act, objectId=obj["objectId"], renderImage=False)
-        ok, msg = ev.metadata["lastActionSuccess"], f"{name}: {'kapatildi' if obj['isToggled'] else 'acildi'}"
+        ok, msg = ev.metadata["lastActionSuccess"], f"{name}: {'turned off' if obj['isToggled'] else 'turned on'}"
     else:
-        return f"{name}: bu nesneyle etkilesim yok", ev
+        return f"{name}: no interaction with this object", ev
     return (msg if ok else f"{name}: {_err(ev)}"), ev
+
+
+VERB_ACTIONS = {"open": ("openable", "OpenObject", "opened"),
+                "close": ("openable", "CloseObject", "closed"),
+                "turn_on": ("toggleable", "ToggleObjectOn", "turned on"),
+                "turn_off": ("toggleable", "ToggleObjectOff", "turned off"),
+                # pick_up / put_on de ada gore hedeflenir: nisangahin tam nesnede olmasi gerekmez
+                "pickup": ("pickupable", "PickupObject", "picked up"),
+                "put": ("receptacle", "PutObject", "put down")}
+
+
+def do_verb(c: Controller, spec: str):
+    """AI programinin open/close/turn_on/turn_off/pickup/put niyeti ("verb:Name") -> (mesaj, event, basarili mi).
+    Hedef: nisangahtaki nesne (adi uyuyorsa), yoksa erisilebilir (visible) en yakin uygun nesne."""
+    verb, _, name = spec.partition(":")
+    cap, action, word = VERB_ACTIONS[verb]
+    ev, obj = look_target(c)
+
+    def fits(o):
+        return (o is not None and o.get(cap) and not o.get("isPickedUp")
+                and robot_map.name_match(o["objectType"], name))
+
+    if not (fits(obj) and obj.get("visible")):
+        cands = [o for o in ev.metadata["objects"] if o.get("visible") and fits(o)]
+        obj = min(cands, key=lambda o: o["distance"]) if cands else None
+    if obj is None:
+        return f"{name}: not within reach", ev, False
+    if verb == "put":
+        # AI2-THOR'un tur kisitlamasi (or. Microwave'e Fork konamaz) gercek dunyayi yansitmaz ve K1 senaryosunu
+        # imkansiz kilar; onu yalnizca forceAction asar. forceAction menzil/gorunurluk kontrolunu de kaldirdigi icin
+        # hedef yukarida zaten GORUNUR (menzilde) nesnelerden secildi; kapali kaba koymayi da burada reddediyoruz.
+        if obj.get("openable") and not obj.get("isOpen"):
+            return f"{obj['objectType']}: is closed, open it first", ev, False
+        ev = c.step(action=action, objectId=obj["objectId"], forceAction=True, renderImage=False)
+    else:
+        ev = c.step(action=action, objectId=obj["objectId"], renderImage=False)
+    ok = ev.metadata["lastActionSuccess"]
+    return (f"{obj['objectType']}: {word}" if ok else f"{obj['objectType']}: {_err(ev)}"), ev, ok
 
 
 def room_bounds(house: dict):
@@ -373,9 +421,9 @@ def crosshair(screen, cx, cy, active=False):
     pygame.draw.circle(screen, ring, (cx, cy), 2)
 
 
-MANUAL_HINT = ("TAB: AI modu | WASD yuru | Fare/QE bak | F al/etkilesim | G birak | "
-               "V/F2 kamera | R yeni ev | ESC cikis")
-AI_HINT = "TAB: manuel mod | Enter: calistir | ESC: durdur/manuel | Up/Down: gecmis | F2: kamera"
+MANUAL_HINT = ("TAB: AI mode | WASD walk | Mouse/QE look | F pick/interact | G drop | "
+               "V/F2 camera | R new house | ESC quit")
+AI_HINT = "TAB: manual mode | Enter: run | ESC: stop/manual | Up/Down: history | F2: camera"
 
 
 def draw(screen, frame, font, font_big, hint_until, hint, fps, mouse_on, view, ai_mode,
@@ -398,7 +446,7 @@ def draw(screen, frame, font, font_big, hint_until, hint, fps, mouse_on, view, a
 
     # sol alt kose, asagidan yukariya: Elde / nisangahtaki nesne / son bildirim
     # (AI modunda program paneli ve prompt kutusunun ustunden baslar)
-    lines = [("Elde: " + (held_name or "-"), (255, 200, 80))]
+    lines = [("Holding: " + (held_name or "-"), (255, 200, 80))]
     if target_label:
         lines.append((target_label, (255, 255, 255)))
     if toast:
@@ -429,18 +477,33 @@ def main():
     ap.add_argument("--res", default="854x480",
                     help="Unity render cozunurlugu, ekrana olceklenir (dusuk = daha yuksek fps)")
     ap.add_argument("--quality", default="Low",
-                    choices=["Very Low", "Low", "Medium", "High", "Very High", "Ultra"])
+                    choices=["Very Low", "VeryLow", "Low", "Medium", "High", "Very High", "Ultra"],
+                    help="VeryLow = 'Very Low' (bosluksuz yazim .bat dosyalari icin)")
     ap.add_argument("--windowed", action="store_true", help="tam ekran yerine pencere")
     ap.add_argument("--kit", action="store_true",
                     help="eksik mutfak nesnelerini tezgaha ekle (mikrodalga, tencere, tava, catal, kasik...)")
     ap.add_argument("--strip", default="",
                     help="virgulle ayrilmis nesne tipleri sahneden silinir, ornek: Toaster,Pot,Pan")
+    ap.add_argument("--profile", choices=["home", "fresh"], default=None,
+                    help="iki robotlu demo: home = Robot 1 (evin robotu), fresh = Robot 2 (yeni robot)")
+    ap.add_argument("--learn", action="store_true",
+                    help="(home) evi kesfet ve hafizayi kaydet; demodan once bir kez calistir")
+    ap.add_argument("--memory", default=None, help="(home) hafiza dosyasi; varsayilan demo/memory/home_<ev>.npz")
+    ap.add_argument("--mirror", default=None,
+                    help="komut yansitma klasoru (iki pencere ayni klasoru verir), ornek: /tmp/robot-demo")
+    ap.add_argument("--win", default="1280x720", help="--windowed pencere boyutu, ornek: 950x1000")
+    ap.add_argument("--pos", default=None, help="pencere konumu x,y (ornek: 960,0)")
+    ap.add_argument("--fast", type=int, default=1,
+                    help="AI modunda simulasyon hizlandirma: her N adimda bir goruntu alinir/cizilir (1 = normal). "
+                         "Robotun adimlari ayni kalir; pahali olan render (goruntu + derinlik) seyreklesir")
     args = ap.parse_args()
+    if args.quality == "VeryLow":
+        args.quality = "Very Low"
     strip = tuple(t.strip() for t in args.strip.split(",") if t.strip())
     rw, rh = (int(v) for v in args.res.lower().split("x"))
 
     seed = args.seed if args.seed is not None else random.randint(0, 9999)
-    print(f"Unity baslatiliyor ({rw}x{rh}, kalite={args.quality}) ...")
+    print(f"Starting Unity ({rw}x{rh}, quality={args.quality}) ...")
     # scene="Procedural": varsayilan FloorPlan sahnesini yukleme (alakasiz sahne gorunmesin)
     # snapToGrid=False: moveMagnitude kucuk adimlari 0.25 m izgaraya yuvarlayip yutuyordu
     # renderDepthImage: robotun derinlik kamerasi (haritalama + nesne algilayici icin)
@@ -449,20 +512,23 @@ def main():
     c = Controller(scene="Procedural", width=rw, height=rh, quality=args.quality,
                    snapToGrid=False, renderDepthImage=True, fieldOfView=fov)
 
-    print(f"Ev uretiliyor (seed={seed}, oda={args.room}) ...")
+    print(f"Generating house (seed={seed}, room={args.room}) ...")
     house = make_simple_house(c, seed, args.room)
     ev, yaw, pitch, bounds = load_house(c, house, args.kit, strip, seed)
     frame = ev.frame
     third_person = True
     tp_dist = TP_DIST_DEFAULT
-    print("Ev hazir. Nesne sayisi:", len(house["objects"]))
+    print("House ready. Object count:", len(house["objects"]))
 
     # Pygame penceresi en son acilir: tam ekran pencere en ustte ve odakta kalsin
+    if args.pos:
+        os.environ["SDL_VIDEO_WINDOW_POS"] = args.pos
     pygame.init()
     flags = 0 if args.windowed else pygame.FULLSCREEN
-    size = (1280, 720) if args.windowed else (0, 0)
+    size = tuple(int(v) for v in args.win.lower().split("x")) if args.windowed else (0, 0)
     screen = pygame.display.set_mode(size, flags)
-    pygame.display.set_caption("ProcTHOR - WASD ile yuru")
+    pygame.display.set_caption(demo_robot.PROFILES[args.profile]["title"] if args.profile
+                               else "ProcTHOR - WASD walk")
     font = pygame.font.SysFont("dejavusansmono,monospace", 22)
     font_big = pygame.font.SysFont("dejavusansmono,monospace", 30, bold=True)
     clock = pygame.time.Clock()
@@ -479,6 +545,12 @@ def main():
         _sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge", "tools"))
         import trace_recorder
         trace_recorder.install(ai)
+    demo = None
+    if args.profile:
+        mem = args.memory or demo_robot.memory_path(args.room, seed, args.kit, strip)
+        demo = demo_robot.Demo(args.profile, ai, robot, mem, learn=args.learn, mirror=args.mirror,
+                               scene_info={"room": args.room, "seed": seed, "kit": args.kit,
+                                           "strip": list(strip)})
     ai_mode = False
     warned_depth = False
     no_keys = _NoKeys()
@@ -499,12 +571,16 @@ def main():
             hint = AI_HINT
         else:
             if ai.busy:
-                ai.stop("Manuel moda gecildi")
+                ai.stop("Switched to manual mode")
             pygame.key.stop_text_input()
             pygame.key.set_repeat()             # tekrar kapali
             mouse.reset()
             hint = MANUAL_HINT
         hint_until = time.time() + 6
+
+    if demo:                        # demo: AI modunda basla (ogrenme modunda kesif hemen baslar)
+        switch_mode(True)
+        demo.start()
 
     running = True
     try:
@@ -525,6 +601,8 @@ def main():
                         switch_mode(not ai_mode)
                     elif e.key == pygame.K_F2:
                         third_person = not third_person
+                    elif e.key == pygame.K_F5 and demo and demo.profile == "home":
+                        demo.save()             # Robot 1: haritayi + nesne hafizasini kaydet
                     elif ai_mode:
                         # AI modu: tuslar prompt kutusuna gider
                         if e.key == pygame.K_ESCAPE:
@@ -536,7 +614,10 @@ def main():
                             prompt = ai.box.on_key(e)
                             if prompt:
                                 print("AI prompt:", prompt)
-                                ai.submit(prompt)   # robotun haritasiyla; LLM varsa arka planda uretir
+                                if prompt.startswith("!"):      # '!': yalnizca bu robota (yansitma yok)
+                                    ai.submit(prompt[1:].strip(), mirrored=True)
+                                else:
+                                    ai.submit(prompt)   # robotun haritasiyla; LLM varsa arka planda uretir
                                 if ai.status_kind == "error":
                                     print(ai.status)
                     elif e.key == pygame.K_ESCAPE:
@@ -553,7 +634,7 @@ def main():
                         third_person = not third_person
                     elif e.key == pygame.K_r:
                         seed = random.randint(0, 9999)
-                        print("Yeni ev, seed =", seed)
+                        print("New house, seed =", seed)
                         house = make_simple_house(c, seed, args.room)
                         ev, yaw, pitch, bounds = load_house(c, house, args.kit, strip, seed)
                         frame = ev.frame
@@ -568,17 +649,30 @@ def main():
             intent = ai.step() if ai_mode else {}
             if intent.get("interact") and not pending:
                 pending = intent["interact"]
+            # --fast N: simulasyon adimlari bekletmeden kosar, yalnizca her N adimda bir render + cizim yapilir.
+            # Robot dururken istenen algi (nisan alma, taramanin basi/sonu) hic atlanmaz.
+            fast = max(1, args.fast) if (ai_mode and ai.running) else 1     # bosta normal hiz (CPU bosa donmesin)
+            render = (fast == 1 or frame_idx % fast == 0
+                      or bool(intent.get("sense") and not intent.get("moves")))
 
             # ---- etkilesim / nisangah sorgusu (render yok) ----
             held = ev.metadata.get("inventoryObjects", [])
-            if pending:
+            interact_ok = None
+            if pending and ":" in pending:      # AI: open/close/turn_on/turn_off ("verb:Name")
+                toast, ev, interact_ok = do_verb(c, pending)
+                toast_until = time.time() + TOAST_SECONDS
+                pending = None
+                print(toast)
+                if ai_mode:
+                    ai.last_msg = toast
+            elif pending:
                 toast, ev = do_interaction(c, pending, (yaw, pitch))
                 toast_until = time.time() + TOAST_SECONDS
                 pending = None
                 print(toast)
                 if ai_mode:
                     ai.last_msg = toast
-            elif frame_idx % QUERY_EVERY == 0:
+            elif frame_idx % QUERY_EVERY == 0 and not (ai_mode and ai.running):   # program calisirken gereksiz adim
                 _, obj = look_target(c, (yaw, pitch))
                 target_label = describe_target(obj, held)
                 target_ok = obj is not None and obj["visible"]   # erisilebilir mesafede mi
@@ -623,41 +717,52 @@ def main():
             # 3. sahista kamera guncellemesi en son adim olur (ajanin yeni konumuna gore) ve o render eder
             blocked = False
             for i, act in enumerate(actions):
-                last = (i == len(actions) - 1) and not third_person
+                last = (i == len(actions) - 1) and not third_person and render
                 ev = c.step(renderImage=last, **act)
                 if act["action"].startswith("Move") and not ev.metadata["lastActionSuccess"]:
                     blocked = True
             # ---- robotun algisi: odometri her karede; derinlik + nesne algilayici AI modunda ----
             robot.update_pose(ev.metadata["agent"]["position"], yaw, pitch)
             robot.held = held_name
-            if ai_mode and (intent.get("sense") or frame_idx % SENSE_EVERY == 0):
-                # 1. sahista son adim zaten ajan kamerasini cizdi; 3. sahista ayrica bir kare al
-                sev = c.step(action="Pass", renderImage=True) if third_person else ev
+            tp_ev = None
+            if render and third_person:
+                # Tek render: UpdateThirdPartyCamera adimi hem 3. sahis karesini hem ajan kamerasinin
+                # goruntu + derinligini dondurur. Algi da bunu kullanir (eskiden ayrica bir Pass render ediliyordu).
+                cam_pos, cam_rot = third_person_pose(ev.metadata["agent"]["position"], yaw,
+                                                     tp_dist, bounds)
+                tp_ev = ev = c.step(action="UpdateThirdPartyCamera", thirdPartyCameraId=0,
+                                    position=cam_pos, rotation=cam_rot, fieldOfView=90)
+            if ai_mode and render and (intent.get("sense") or frame_idx % SENSE_EVERY == 0 or fast > 1):
+                sev = tp_ev if third_person else ev     # 1. sahista son hareket adimi zaten render etti
                 if sev.depth_frame is None:
                     if not warned_depth:
-                        print("UYARI: derinlik goruntusu yok (renderDepthImage); harita cizilemez")
+                        print("WARNING: no depth image (renderDepthImage); the map cannot be drawn")
                         warned_depth = True
                 else:
                     robot.sense(sev.depth_frame,
                                 sim_sensors.detect_objects(sev.metadata, sev.depth_frame, yaw, pitch))
             if ai_mode:
-                ai.feedback = {"blocked": blocked}      # program, engele takildi mi diye bakar
+                # program, engele takildi mi / son eylem (open, turn_on...) basarili mi diye bakar
+                ai.feedback = {"blocked": blocked, "interact_ok": interact_ok}
+            if demo:
+                demo.tick(ev, ai_mode)              # komut yansitma + degerlendirici (K1/K2) + ogrenme
+            frame_idx += 1
+            if not render:                          # --fast: ara adim; goruntu ve cizim yok, beklemeden devam
+                continue
             if third_person:
-                cam_pos, cam_rot = third_person_pose(ev.metadata["agent"]["position"], yaw,
-                                                     tp_dist, bounds)
-                ev = c.step(action="UpdateThirdPartyCamera", thirdPartyCameraId=0,
-                            position=cam_pos, rotation=cam_rot, fieldOfView=90)
-                if ev.third_party_camera_frames:
-                    frame = ev.third_party_camera_frames[0]
+                if tp_ev is not None and tp_ev.third_party_camera_frames:
+                    frame = tp_ev.third_party_camera_frames[0]
             elif ev.frame is not None:
                 frame = ev.frame
 
-            frame_idx += 1
             geom = hud_bottom = overlay = None
             if ai_mode:   # kod paneli + prompt kutusu (sol alt), talimatlar (sag ust); HUD yukari kayar
                 geom = ai_control.layout(ai, screen.get_size(), font.get_linesize())
-                hud_bottom = geom.panel.top - 10
+                hud_bottom = min(geom.panel.top, geom.ltlf.top) - 10     # LTLf kutusu da HUD'un altinda kalir
                 overlay = lambda: ai_control.draw_panel(screen, font, ai, geom)
+            if demo:
+                base = overlay
+                overlay = lambda: (base and base(), demo.draw(screen, font, font_big))
             draw(screen, frame, font, font_big, hint_until, hint, clock.get_fps(), mouse.enabled,
                  "3. sahis" if third_person else "1. sahis", ai_mode,
                  show_crosshair=not third_person, target_ok=target_ok,

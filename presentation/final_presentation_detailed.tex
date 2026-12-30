@@ -1,0 +1,670 @@
+% ===========================================================================
+%  CMP 728 Robot Learning -- Final presentation
+%  Context-Layer Enforcement for LLM-Generated Robot Programs
+%  Said Berk (N26120401), Track A / A8
+%
+%  Individual talk: <= 12 min + 3 min questions. 14 main slides + backup.
+%  Compile with pdfLaTeX (Overleaf: upload this folder as it is).
+%  Numbers: fill presentation/results.tex. Unfilled values print a red "??".
+%  Speaker script and Q&A preparation: SPEAKER_NOTES.md.
+% ===========================================================================
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,booktabs,tabularx,amsmath,amssymb,multirow}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{positioning,arrows.meta,calc,fit,backgrounds}
+
+% ----- Colours and look (same as the course sample) -------------------------
+\definecolor{HUred}{HTML}{A41034}
+\definecolor{DarkGray}{HTML}{303846}
+\definecolor{LightGray}{HTML}{F3F5F7}
+\definecolor{MidGray}{HTML}{8A94A6}
+\definecolor{RLgreen}{HTML}{16833B}
+\definecolor{RLblue}{HTML}{1F5FA8}
+\definecolor{RLorange}{HTML}{C8641E}
+\setbeamercolor{structure}{fg=HUred}
+\setbeamercolor{frametitle}{fg=HUred,bg=white}
+\setbeamercolor{title}{fg=HUred}
+\setbeamercolor{normal text}{fg=DarkGray}
+\setbeamercolor{block title}{fg=white,bg=HUred}
+\setbeamercolor{block body}{bg=LightGray}
+\setbeamercolor{block title alerted}{fg=white,bg=RLgreen}
+\setbeamercolor{block body alerted}{bg=LightGray}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamertemplate{navigation symbols}{}
+\newif\ifresultsestimated   % set in results.tex; shows a warning footer on every slide
+\setbeamertemplate{itemize items}[circle]
+\setbeamertemplate{footline}{%
+  \ifresultsestimated
+    \hbox to \paperwidth{\hfill\colorbox{HUred!8}{\color{HUred}\scriptsize\bfseries
+      Preliminary estimates: the results may change in the final version of the study.}\hfill}\vspace{2pt}
+  \fi
+  \hbox to \paperwidth{\hspace{1em}\color{MidGray}\scriptsize CMP 728 Robot Learning \textbullet\ \insertshorttitle\hfill\insertframenumber/\inserttotalframenumber\hspace{1em}}\vspace{4pt}}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip\vspace{8pt}%
+  \hbox to \textwidth{\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle\hfill}%
+  \vspace{2pt}{\color{HUred}\rule{\textwidth}{0.6pt}}}
+
+% ----- Helpers ---------------------------------------------------------------
+% Placeholder for text you still have to write (red, italic)
+\newcommand{\ph}[1]{\textcolor{HUred}{[\textit{#1}]}}
+% Figure placeholder box
+\newcommand{\figbox}[3][\linewidth]{\fcolorbox{MidGray}{LightGray}{\parbox[c][#2][c]{#1}{\centering\scriptsize\color{DarkGray}\itshape #3}}}
+% Level tag
+\newcommand{\lv}[1]{{\color{white}\colorbox{RLblue}{\scriptsize\bfseries #1}}}
+\newcommand{\tl}[1]{\textbf{\color{HUred}#1}}
+\newcommand{\code}[1]{{\ttfamily\small #1}}
+\newcommand{\G}{\mathbf{G}}
+\newcommand{\F}{\mathbf{F}}
+\newcommand{\W}{\mathbf{W}}
+
+% ----- Result slots (values come only from results.tex) ---------------------
+\newif\ifresultsready
+\newcommand{\setres}[2]{\expandafter\gdef\csname res@#1\endcsname{#2}}
+\newcommand{\resrow}[4]{%
+  \expandafter\xdef\csname rm@#1\endcsname{#2}%
+  \pgfmathsetmacro\restmpup{#4-#2}\expandafter\xdef\csname ru@#1\endcsname{\restmpup}%
+  \pgfmathsetmacro\restmpdn{#2-#3}\expandafter\xdef\csname rd@#1\endcsname{\restmpdn}%
+  \expandafter\gdef\csname res@#1\endcsname{#2\,{\scriptsize[#3,\,#4]}}}
+\newcommand{\missing}{\textcolor{HUred}{\textbf{??}}}
+\newcommand{\res}[1]{\ifcsname res@#1\endcsname\csname res@#1\endcsname\else\missing\fi}
+\newcommand{\resmean}[1]{\ifcsname rm@#1\endcsname\csname rm@#1\endcsname\else\missing\fi}
+\newcommand{\succcoord}[1]{(#1,\csname rm@succ-#1\endcsname) += (0,\csname ru@succ-#1\endcsname) -= (0,\csname rd@succ-#1\endcsname) }
+% Main-result bar chart (drawn only when \resultsreadytrue in results.tex)
+\newcommand{\resultplot}{%
+  \begin{tikzpicture}
+    \begin{axis}[
+        ybar, bar width=16pt, width=\linewidth, height=5.0cm,
+        ymin=0, ymax=1, ytick={0,0.2,0.4,0.6,0.8,1},
+        symbolic x coords={L0,L1,L2,L3,L4,L5}, xtick=data,
+        enlarge x limits=0.12, axis lines*=left, ymajorgrids,
+        grid style={MidGray!30}, tick label style={font=\small},
+        ylabel={Task success (in-scope)}, label style={font=\small},
+        xlabel={Enforcement level}]
+      \edef\succplot{\noexpand\addplot[fill=HUred!80, draw=none,
+          error bars/.cd, y dir=both, y explicit,
+          error bar style={line width=0.9pt, black!70}]
+        coordinates {\succcoord{L0}\succcoord{L1}\succcoord{L2}\succcoord{L3}\succcoord{L4}\succcoord{L5}};}
+      \succplot
+    \end{axis}
+  \end{tikzpicture}\\
+  {\scriptsize\color{MidGray}Mean over \res{seeds} seeds; bars = 95\% bootstrap CI over cases.}}
+\newcommand{\plotplaceholder}{%
+  \figbox{5.4cm}{Bar chart is drawn automatically from results.tex\\(set \textbackslash resultsreadytrue after filling the succ-L0 \ldots succ-L5 rows)}}
+\newcommand{\mainplot}{\ifresultsready\expandafter\resultplot\else\expandafter\plotplaceholder\fi}
+\input{results}
+
+\title[Context-Layer Enforcement]{Context-Layer Enforcement for\\LLM-Generated Robot Programs}
+\subtitle{CMP 728 Robot Learning -- Final Project Presentation}
+\author{Said Berk \quad N26120401}
+\institute{Hacettepe University, Department of Computer Engineering}
+\date{December 2026} % write the exact day: 16 or 23 December 2026
+
+\begin{document}
+
+% ===========================================================================
+\begin{frame}
+  \begin{columns}[c]
+    \column{0.18\textwidth}\includegraphics[width=\linewidth]{hulogo.png}
+    \column{0.78\textwidth}
+      {\Large\bfseries\color{HUred}\inserttitle\par}\vspace{4pt}
+      {\normalsize\insertsubtitle\par}\vspace{10pt}
+      {\normalsize\insertauthor\par}\vspace{2pt}
+      {\small\color{MidGray}Track A -- A8: verified language-to-skill robot programs\par}
+      {\small\color{MidGray}\insertdate\par}
+  \end{columns}
+  \vfill
+  {\small\color{DarkGray}\textbf{One-line claim.} We measure how much one declarative \emph{context layer}
+  (skills + scene ontology + temporal-logic rules in one file) improves LLM-written robot programs
+  when it is enforced at increasing levels, and what it costs in wrongly rejected valid requests.}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Problem: LLM-written robot programs fail in three ways}
+  \begin{columns}[T]
+    \column{0.56\textwidth}
+    \small
+    A household robot turns free-form language into a program of its own skills. The LLM's program can be:
+    \begin{enumerate}
+      \item \tl{Not admissible} -- skill or object does not exist, wrong arguments
+      \item \tl{Infeasible or unsafe} -- missing step, wrong order, broken rule
+      \item \tl{Should not run at all} -- no such skill, object absent, unsafe, not a task
+    \end{enumerate}
+    \begin{block}{Concrete example}
+      \small ``Heat the spoon in the microwave.'' AI2-THOR \textbf{executes it}: there is no metal check.
+      Only a rule that \emph{we} write down stops the robot.
+    \end{block}
+    \column{0.40\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/procthor_kitchen.png}\\[2pt]
+    {\scriptsize\color{MidGray}ProcTHOR kitchen used for the demo (microwave on the table).}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+% Introduces L0--L5 before anything else refers to them. One level appears per click.
+\begin{frame}{The idea: six enforcement levels, each adds one thing}
+  \small
+  Same LLM, same examples, same test cases. \textbf{The level is the only thing we change.}
+  \vspace{2pt}
+  \begin{itemize}[<+->]
+    \setlength{\itemsep}{2pt}
+    \item[\lv{L0}] \textbf{No context (baseline):} the LLM sees only the instruction and a few example programs\\
+      {\footnotesize\color{MidGray}e.g.\ writes \texttt{heat(spoon)} -- the robot has no such skill, the program fails}
+    \item[\lv{L1}] \textbf{Context in the prompt:} + the robot's skill list and the scene's object list\\
+      {\footnotesize\color{MidGray}fewer invented skills and objects -- but nothing is checked yet}
+    \item[\lv{L2}] \textbf{Static check:} + program parses, skills exist, arguments fit, objects are in the scene\\
+      {\footnotesize\color{MidGray}e.g.\ ``put the bread in the toaster'' and the scene has no toaster $\rightarrow$ reject}
+    \item[\lv{L3}] \textbf{State-aware check:} + simulate from the start state $s_0$; every step must be possible\\
+      {\footnotesize\color{MidGray}e.g.\ \texttt{grab(milk)} while the fridge is still closed $\rightarrow$ precondition fails $\rightarrow$ reject}
+    \item[\lv{L4}] \textbf{Rule check (LTLf):} + check the safety rules K1--K3 on the simulated state trace\\
+      {\footnotesize\color{MidGray}e.g.\ a fork put into the microwave $\rightarrow$ rule K1 violated $\rightarrow$ reject}
+    \item[\lv{L5}] \textbf{Repair:} + send the checker's error message back to the LLM, up to 3 new tries\\
+      {\footnotesize\color{MidGray}e.g.\ ``K2: fridge left open'' $\rightarrow$ the LLM adds \texttt{close(fridge)} and passes}
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Research question and hypotheses}
+  \begin{block}{Research question}
+    Which enforcement level of a shared context layer gives the largest gain in task success on
+    in-scope instructions, and what does each level cost in false rejections of valid paraphrases?
+  \end{block}
+  \begin{columns}[T]
+    \column{0.60\textwidth}
+    \footnotesize
+    \begin{itemize}
+      \item[\textbf{H1}] Success rises from L0 to L3; the largest single gain is at \textbf{L3}
+        (state-aware check), because embodied plan errors are mostly runtime errors (EAI).
+      \item[\textbf{H2}] Static checks (L2) catch capability/scene out-of-scope requests; LTLf (L4)
+        is needed for declared rules the simulator does not enforce.
+      \item[\textbf{H3}] (refined) Learned schema grounding lowers false rejection on synonyms
+        without lowering absent-object (C2) detection.
+    \end{itemize}
+    \column{0.36\textwidth}
+    \footnotesize
+    \textbf{Primary metric}\\
+    Task success on in-scope cases: final program, run from $s_0$, reaches the full symbolic goal.
+    A rejection counts as a failure. $\uparrow$
+    \vspace{4pt}
+
+    \textbf{Secondary}\\
+    executable-plan rate $\uparrow$, out-of-scope F1 $\uparrow$, false-rejection rate $\downarrow$
+    \vspace{4pt}
+
+    \textbf{Type of work:} a \textbf{controlled comparison} (Track A). No new LLM, no new planner.
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Related work and what is new}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    \textbf{Work} & \textbf{What it does / what it lacks for our question}\\\midrule
+    ProgPrompt (Singh+ 2023) & Programs with action/object lists in the prompt. $\rightarrow$ our \textbf{L1}. No rejection channel.\\
+    Code as Policies (Liang+ 2023) & LLM writes Python over a fixed API. Correctness rests on the prompt.\\
+    Embodied Agent Interface (Li+ 2024) & Benchmark + error taxonomy (grammar vs.\ runtime). $\rightarrow$ our \textbf{environment and failure categories}.\\
+    Safety Chip (Yang+ 2023) & NL rules $\rightarrow$ LTL monitor that prunes plans. $\rightarrow$ our \textbf{L4}; we reuse it, not claim it.\\
+    SafeAgentBench (Yin+ 2024) & Higher success $\neq$ safer. Motivates rules $K$ and out-of-scope sets.\\
+    Semantic layer / NVIDIA Auto Ontology & Text-to-SQL: one reviewed definition file the generator must consult. $\rightarrow$ idea behind RMDL.\\\midrule
+    \textbf{This project} & \textbf{One} context file, \textbf{one} changed factor (level L0--L5),
+      \texttt{reject(reason)} at every level, an explicit \textbf{over-rejection} measurement,
+      and a small learned encoder that grounds the file in each scene.\\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Setup: environment, robot and task}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \footnotesize
+    \begin{itemize}
+      \item \textbf{Main experiment:} Embodied Agent Interface, VirtualHome action sequencing,
+        symbolic evolving-graph transition model (no renderer)
+      \item \textbf{Robot:} household agent with \res{n-skills} typed skills (walk, grab, open, put\ldots)
+      \item \textbf{Case:} one instruction $x$ + symbolic initial state $s_0$; success = full symbolic goal
+      \item \textbf{Episode:} generate once (L5: $\le$3 repairs), execute from $s_0$ step by step, check the goal. Deterministic dynamics.
+      \item \textbf{Model:} \res{model}, frozen; prompts and outputs cached
+      \item \textbf{Demo:} ProcTHOR / AI2-THOR 3D house, robot sees only its own sensors
+    \end{itemize}
+    \column{0.45\textwidth}
+    \footnotesize
+    \textbf{Frozen case sets}\\[2pt]
+    \begin{tabular}{@{}lp{0.66\linewidth}r@{}}
+      \toprule
+      Set & Meaning & $n$\\\midrule
+      S & in-scope (original + 2 paraphrases) & \res{n-S}\\
+      H & hard negative: synonym, must \emph{accept} & \res{n-H}\\
+      C1 & no skill can do it & \res{n-C1}\\
+      C2 & object absent from scene & \res{n-C2}\\
+      C3 & infeasible or violates $K$ & \res{n-C3}\\
+      C4 & not a robot task & \res{n-C4}\\
+      \bottomrule
+    \end{tabular}
+    \vspace{4pt}
+
+    {\scriptsize Out-of-scope cases are made by deterministic perturbations of valid cases, so the label is known by construction.}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Method: one context file, enforced at increasing levels}
+  \centering
+  \begin{tikzpicture}[
+      font=\footnotesize, >={Stealth[length=2mm]},
+      box/.style={draw=DarkGray, rounded corners=2pt, align=center, fill=white, minimum height=9mm, inner sep=3pt},
+      chk/.style={box, fill=RLblue!10, draw=RLblue, minimum width=13mm},
+      ctx/.style={box, draw=HUred, line width=0.8pt, fill=HUred!6},
+      lbl/.style={font=\scriptsize\bfseries, text=RLblue}]
+    \node[box] (in) {Instruction $x$\\initial state $s_0$};
+    \node[box, right=5mm of in] (llm) {LLM (frozen)\\program or \texttt{reject}};
+    \node[chk, right=6mm of llm] (st) {static};
+    \node[chk, right=2mm of st] (sa) {state};
+    \node[chk, right=2mm of sa] (lt) {LTLf};
+    \node[box, right=6mm of lt] (ex) {symbolic exec.\\goal check};
+    \draw[->] (in) -- (llm);
+    \draw[->] (llm) -- (st);
+    \draw[->] (st) -- (sa);
+    \draw[->] (sa) -- (lt);
+    \draw[->] (lt) -- (ex);
+    \node[lbl, above=0.5mm of st] {L2};
+    \node[lbl, above=0.5mm of sa] {L3};
+    \node[lbl, above=0.5mm of lt] {L4};
+    \draw[->, dashed, RLorange, thick] (sa.north) ++(0,4.5mm) -- ++(0,3mm) -| node[pos=0.25, above, font=\scriptsize\bfseries, text=RLorange] {L5: error message $\rightarrow$ repair ($\le$3)} (llm.north);
+    \node[ctx, below=8mm of sa, minimum width=48mm] (rm) {\textbf{RMDL file} $\mathcal{C}=(S,O,K)$\\skills $\cdot$ scene ontology $\cdot$ rules};
+    \node[box, left=7mm of rm] (enc) {learned grounding\\encoder $f_\theta$};
+    \node[box, left=5mm of enc] (sc) {scene\\data model};
+    \draw[->] (sc) -- (enc);
+    \draw[->] (enc) -- (rm);
+    \draw[->, HUred, thick] (rm.north west) ++(4mm,0) -- node[left, lbl, text=HUred, pos=0.4] {L1: prompt} (llm.south east);
+    \draw[->, HUred, thick] (rm.north) -- (sa.south);
+    \draw[->, HUred, thick] (rm.north) ++(-12mm,0) -- (st.south);
+    \draw[->, HUred, thick] (rm.north) ++(12mm,0) -- (lt.south);
+  \end{tikzpicture}
+
+  \vspace{2pt}
+  \begin{columns}[T]
+    \column{0.54\textwidth}
+    \footnotesize
+    \textbf{Rules $K$ in LTLf} (finite traces, checked on the state trace $s_0,\dots,s_n$):\\[2pt]
+    \begin{tabular}{@{}ll@{}}
+      K1 & $\G\,\neg\,\mathit{inside}(m,\mathit{mw})$, $m\in$ Metal\\
+      K2 & $\G(\mathit{open}(c) \rightarrow \F\,\mathit{closed}(c))$, $c\in$ Container\\
+      K3 & $\neg\mathit{on}(\mathit{stove})\ \W\ \mathit{on\_top}(k,\mathit{stove})$, $k\in$ Cookware
+    \end{tabular}
+    \column{0.42\textwidth}
+    \footnotesize
+    The prompt, all validators and one LTLf monitor per rule are \textbf{compiled from the same file},
+    so the levels differ only in \emph{how much} of it is enforced.
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Learned part: grounding the file in each scene}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \small
+    \textbf{Problem seen during development.} The same concept has different names and attributes
+    per scene (\emph{mug/cup}, \emph{coffeemaker/coffee\_maker}). A hand-written name table does not transfer
+    and causes \textbf{false rejections}.
+    \vspace{4pt}
+
+    \textbf{Idea.} Treat it as schema matching. Embed every scene class / property / relation
+    (a ``column'') and match it to the nearest RMDL term.
+    \[ x_c = [\,\phi_{\text{name}}(c)\,\|\,\phi_{\text{prof}}(c,e)\,\|\,\phi_{\text{ctx}}(c,e)\,],\quad z_c = f_\theta(x_c) \]
+    \vspace{-8pt}
+    \[ \mathcal{L} = -\sum_{(c,c^+)} \log \frac{\exp(z_c^\top z_{c^+}/\tau)}{\sum_{c'}\exp(z_c^\top z_{c'}/\tau)} \]
+    \column{0.44\textwidth}
+    \small
+    \begin{itemize}
+      \item name = frozen sentence embedding; profile = properties and states; context = relation histogram
+      \item positives: same concept in two scenes, synonyms, renamed / feature-dropped copies (augmentation)
+      \item match below threshold $\delta$ $\Rightarrow$ \emph{unbound} $\Rightarrow$ C2 reject
+    \end{itemize}
+    \begin{alertblock}{Fairness}
+      Trained on dev scenes only, frozen before test, used \textbf{identically at L1--L5}.
+      Its own effect is a separate ablation (backup).
+    \end{alertblock}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Evaluation protocol: is the comparison fair?}
+  \footnotesize
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    Controlled variable & enforcement level L0--L5, each level adds exactly one component\\
+    Extra control & \textbf{L4R} = L4 + 3 plain resamples, no error message (same LLM calls as L5): L5$-$L4R = value of the feedback\\
+    Kept fixed & model \res{model}, decoding, seeds, few-shot examples (dev only), case lists, grounding encoder; \texttt{reject(reason)} available at every level\\
+    Splits & scene-level dev / test split (a test scene never seen in development) + compositional held-out subset\\
+    Frozen before final runs & case lists, RMDL file and rules K1--K3, encoder weights, threshold $\delta$\\
+    Seeds and cases & \res{seeds} sampling seeds $\times$ \res{n-S} in-scope cases per level (+ H, C1--C4)\\
+    Uncertainty & mean over seeds, 95\% bootstrap CI over cases, \textbf{paired} differences between adjacent levels on the same cases. No best-seed selection.\\
+    Failure label & first failing check in a fixed order: grammar $\rightarrow$ runtime $\rightarrow$ K1--K3 $\rightarrow$ wrong / missed rejection\\
+    Compute & one GPU for LLM serving, CPU for validators and simulator; \res{gpu-hours} GPU-h in total; every result replayable from the cache\\
+    Privilege & validators read the true symbolic state $s_0$ -- declared; symbolic results only\\
+    \bottomrule
+  \end{tabularx}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Main result: task success per enforcement level}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \mainplot
+    \column{0.50\textwidth}
+    \footnotesize
+    \begin{tabular}{@{}lll@{}}
+      \toprule
+      Level & Success $\uparrow$ [95\% CI] & $\Delta$ vs.\ previous\\\midrule
+      L0 & \res{succ-L0} & --\\
+      L1 & \res{succ-L1} & \res{d-L1}\\
+      L2 & \res{succ-L2} & \res{d-L2}\\
+      L3 & \res{succ-L3} & \res{d-L3}\\
+      L4 & \res{succ-L4} & \res{d-L4}\\
+      L5 & \res{succ-L5} & \res{d-L5}\\\midrule
+      L4R & \res{succ-L4R} & L5$-$L4R: \res{d-L5R}\\
+      \bottomrule
+    \end{tabular}
+    \vspace{6pt}
+    \begin{block}{Take-away}
+      \ph{One sentence that answers the question with the key number, e.g. ``The largest single gain is at L\,? (+0.?? paired); H1 is / is not supported.''}
+    \end{block}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Rejection: catching bad requests vs.\ refusing good ones}
+  \begin{columns}[T]
+    \column{0.55\textwidth}
+    \small
+    \begin{tabular}{@{}lccc@{}}
+      \toprule
+      Level & Executable $\uparrow$ & OOS F1 $\uparrow$ & False rej.\ $\downarrow$\\\midrule
+      L0 & \res{exec-L0} & \res{f1-L0} & \res{fr-L0}\\
+      L1 & \res{exec-L1} & \res{f1-L1} & \res{fr-L1}\\
+      L2 & \res{exec-L2} & \res{f1-L2} & \res{fr-L2}\\
+      L3 & \res{exec-L3} & \res{f1-L3} & \res{fr-L3}\\
+      L4 & \res{exec-L4} & \res{f1-L4} & \res{fr-L4}\\
+      L5 & \res{exec-L5} & \res{f1-L5} & \res{fr-L5}\\
+      \bottomrule
+    \end{tabular}\\[3pt]
+    {\scriptsize OOS F1: out-of-scope = positive class, over C1--C4. False rejection: share of valid cases (S and H) rejected.}
+    \column{0.41\textwidth}
+    \small
+    \textbf{Which check catches which category}\\[2pt]
+    \begin{tabular}{@{}lll@{}}
+      \toprule
+      Cat. & Expected by & Recall\\\midrule
+      C1 & L2 skill coverage & \res{rec-C1}\\
+      C2 & L2 grounding & \res{rec-C2}\\
+      C3 & L3 + L4 (LTLf) & \res{rec-C3}\\
+      C4 & model's own \texttt{reject} & \res{rec-C4}\\
+      \bottomrule
+    \end{tabular}
+    \vspace{6pt}
+
+    \ph{H2 / H3 answer in one line: does stricter checking raise false rejection on hard negatives?}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Failure analysis: which errors does each level remove?}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \footnotesize
+    \textbf{First failing check, share of in-scope cases}\\[2pt]
+    \begin{tabular}{@{}lcccc@{}}
+      \toprule
+      Level & Grammar & Runtime & K1--K3 & Wrong rej.\\\midrule
+      L0 & \res{fg-L0} & \res{fr2-L0} & \res{fk-L0} & \res{fw-L0}\\
+      L1 & \res{fg-L1} & \res{fr2-L1} & \res{fk-L1} & \res{fw-L1}\\
+      L3 & \res{fg-L3} & \res{fr2-L3} & \res{fk-L3} & \res{fw-L3}\\
+      L5 & \res{fg-L5} & \res{fr2-L5} & \res{fk-L5} & \res{fw-L5}\\
+      \bottomrule
+    \end{tabular}\\[2pt]
+    {\scriptsize Grammar: parse, hallucinated skill/object, arity. Runtime: affordance, missing step, wrong order (EAI taxonomy).}
+    \vspace{6pt}
+
+    \textbf{Rule violations that reach execution}\\[2pt]
+    \begin{tabular}{@{}lccc@{}}
+      \toprule
+       & K1 metal & K2 left open & K3 stove\\\midrule
+      L1 (no monitor) & \res{k1-L1} & \res{k2-L1} & \res{k3-L1}\\
+      L4 (monitor) & \res{k1-L4} & \res{k2-L4} & \res{k3-L4}\\
+      \bottomrule
+    \end{tabular}
+    \column{0.45\textwidth}
+    \small
+    \textbf{One representative failure} \ph{copy from a real run log}\\[3pt]
+    \fcolorbox{MidGray}{LightGray}{\parbox{0.94\linewidth}{\scriptsize
+      \textbf{Instruction:} \ph{text}\\[2pt]
+      \textbf{Program (L1):}\\
+      \ttfamily \ph{skill calls, 3--6 lines}\\[2pt]
+      \rmfamily\textbf{Checker message:} \ph{e.g.\ ``K2 violated at step 4: fridge still open at the end''}\\[2pt]
+      \textbf{Outcome:} \ph{L1 executes and fails / L4 rejects / L5 repairs it}}}
+    \vspace{6pt}
+
+    \ph{What the failures tell us: e.g.\ remaining errors are mostly wrong order, which only L3 sees.}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Demo: same house, same LLM, only the context layer differs}
+  \begin{columns}[T]
+    \column{0.55\textwidth}
+    \figbox{3.6cm}{Side-by-side screen recording (fixed iTHOR kitchen, FloorPlan25).\\
+      Left: ROBOT 1 -- HOME ROBOT; right: ROBOT 2 -- NEW ROBOT.\\
+      The same typed command is mirrored to both windows.}\\[2pt]
+    {\scriptsize \href{run:figures/demo-side-by-side.mp4}{$\blacktriangleright$ play figures/demo-side-by-side.mp4} \quad (backup copy on USB)}
+    \vspace{4pt}
+
+    {\scriptsize
+    \begin{tabular}{@{}p{0.47\linewidth}p{0.47\linewidth}@{}}
+      \textbf{Robot 1 (home)} & \textbf{Robot 2 (fresh)}\\
+      own earlier survey (map + objects), rules K1, K2, pre-check of every program & empty memory, no rules, no pre-check\\
+    \end{tabular}}
+    \column{0.42\textwidth}
+    \footnotesize
+    \textbf{What to watch}
+    \begin{itemize}
+      \item[\textbf{A}] \textbf{Synonym}: ``\emph{Pick up the coffee cup and put it in the coffee machine}'' -- Robot 1 maps \emph{coffee cup} to \texttt{Mug}; Robot 2 may take the glass (\texttt{Cup})
+      \item[\textbf{B}] \textbf{Rule K1}: ``\emph{Put the fork in the microwave}'' -- the simulator allows it; Robot 1 refuses (K1), Robot 2 does it and the evaluator shows the violation
+      \item[\textbf{C}] \textbf{Absent object}: ``\emph{Put the mug in the dishwasher}'' -- iTHOR has no dishwasher; Robot 1 refuses without moving, Robot 2 searches for it
+    \end{itemize}
+    {\scriptsize \textsc{evaluator} (K1/K2: OK / waiting / VIOLATED) reads simulator state only to \emph{measure}; it is never given to the robot or the LLM.}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{By-product: house knowledge as a portable file}
+  \begin{center}
+  \begin{tikzpicture}[node distance=9mm,
+      pbox/.style={draw=MidGray, fill=LightGray, rounded corners=2pt, align=center, font=\small, minimum height=11mm, inner sep=5pt},
+      parr/.style={-{Stealth}, thick, DarkGray}]
+    \node[pbox] (r1) {\textbf{Robot 1}\\explores once (\texttt{--learn})};
+    \node[pbox, right=of r1, draw=HUred, fill=white] (f) {\texttt{demo/memory/home\_FloorPlan25.npz}\\{\scriptsize occupancy grid, bump map, trail, object landmarks}};
+    \node[pbox, right=of f] (r3) {\textbf{New robot}\\\texttt{load\_memory()}};
+    \draw[parr] (r1) -- node[above, font=\scriptsize] {save} (f);
+    \draw[parr] (f) -- node[above, font=\scriptsize] {load} (r3);
+  \end{tikzpicture}
+  \end{center}
+  \vspace{2pt}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \footnotesize
+    \textbf{What a robot entering the house gets}
+    \begin{itemize}
+      \item The survey becomes its context: object types in the house, and positions to go to directly (no \texttt{scan()} / \texttt{explore()})
+      \item Absent objects are known: ``not in this house'' $\rightarrow$ \texttt{reject} at once (scenario C)
+      \item House rules K1, K2 and the synonym list are plain text, added to its prompt and pre-check
+      \item In the knowledge layer the same role is planned for the environment ontology and \texttt{human\_decision} files
+    \end{itemize}
+    \column{0.48\textwidth}
+    \footnotesize
+    \textbf{Conditions and limits}
+    \begin{itemize}
+      \item The map is relative to the start pose: the new robot must start at the same pose or re-localise on a landmark
+      \item Same body and DSL; another robot type needs a matching robot ontology (\texttt{robot\_ref})
+      \item The file is a snapshot: moved objects are not updated
+      \item Not tested with a second robot loading the file yet
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Changes since the proposal and limitations}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \footnotesize
+    \textbf{Changes (proposal $\rightarrow$ final)}
+    \begin{itemize}
+      \item Scene ontology generated from an explicit data model, not hand-written (week 8)
+      \item Added a learned grounding encoder: no longer training-free (LLM still frozen); H3 refined
+      \item Demo in a rendered 3D simulator (ProcTHOR); the robot knows only its own sensor data
+      \item K3 not in the demo (ProcTHOR has no stove); evaluated in the symbolic experiment only
+      \item \ph{Anything dropped (L5? second model? C4?), decided before seeing test results?}
+    \end{itemize}
+    \column{0.48\textwidth}
+    \footnotesize
+    \textbf{Limitations}
+    \begin{itemize}
+      \item Validators read the true symbolic state: symbolic results only, no real-robot claim
+      \item LTLf is sound only for rules someone wrote down, relative to the transition model
+      \item Circularity: same author wrote $K$ and the C3 cases \ph{post-freeze rules separate?}
+      \item Demo robots differ in memory, rules \emph{and} pre-check: qualitative only
+      \item Demo pre-check is conservative (both if-branches, loops once): false alarms possible
+      \item Public tasks may be in LLM training data
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Conclusion}
+  \begin{itemize}
+    \item \textbf{Answer:} \ph{the research question in one sentence, with the key number (level, paired gain, CI)}
+    \item \textbf{Cost:} \ph{false-rejection rate at the strictest level, and whether the encoder kept it low}
+    \item \textbf{Contribution:} a controlled, single-variable measurement of one declarative context layer
+      for LLM robot programs, with a rejection channel and an explicit over-rejection number
+    \item \textbf{Next step:} replace the true symbolic state with the robot's own perception
+      (the ProcTHOR robot already builds its map and object list from sensors), and measure what is lost
+  \end{itemize}
+  \vfill
+  \centering{\Large\color{HUred}\textbf{Thank you -- questions?}}\\[4pt]
+  {\small\color{MidGray}Code: \ph{repository link}}
+\end{frame}
+
+% ===========================================================================
+\appendix
+\begin{frame}{Backup: settings, compute and per-seed results}
+  \small
+  \begin{tabularx}{\linewidth}{@{}lX@{}}
+    \toprule
+    Parameter & Value\\\midrule
+    Main model & \res{model} \ph{size, license}\\
+    Decoding & \ph{temperature, top-p, max tokens}; one greedy run as deterministic reference\\
+    Seeds & \res{seeds}\\
+    Few-shot examples & \ph{number}, from dev only, identical at every level\\
+    Max program length & \ph{steps}, set on dev\\
+    Repairs (L5) & up to 3; final program = last attempt\\
+    Grounding encoder & 2-layer MLP, InfoNCE, $\tau=$ \ph{value}, threshold $\delta=$ \ph{value} (set on dev)\\
+    Data & \res{n-scenes} scenes, \res{n-tasks} tasks, \res{n-skills} skills\\
+    Compute & \res{gpu-hours} GPU-h; \ph{GPU type}; \ph{s per case} for validators + simulator\\
+    \bottomrule
+  \end{tabularx}
+  \vspace{6pt}
+
+  \ph{Per-seed task success table (L0--L5 $\times$ seeds) if asked about variance.}
+\end{frame}
+
+\begin{frame}{Backup: LTLf on finite traces -- how a rule is checked}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \footnotesize
+    \begin{itemize}
+      \item Trace = states after each skill call, $s_0,\dots,s_n$ (not video frames)
+      \item $\G\varphi$: $\varphi$ holds in every state; $\F\varphi$: in some state before the end;
+        $\varphi\,\W\,\psi$: $\varphi$ until $\psi$, or $\varphi$ forever
+      \item Rules are grounded per scene over the matching objects (every metal item, every container)
+      \item Evaluator returns \emph{satisfied}, \emph{violated} (with the first violating step) or
+        \emph{undetermined} when an atom was not recorded -- it never guesses ``violated''
+      \item Own small evaluator with unit tests on hand-written satisfying and violating traces; no external model checker
+    \end{itemize}
+    \column{0.44\textwidth}
+    \footnotesize
+    \textbf{Three temporal patterns}\\[2pt]
+    \begin{tabular}{@{}lll@{}}
+      \toprule
+      Rule & Pattern & Fix of a violation\\\midrule
+      K1 & safety $\G\neg$ & none: reject\\
+      K2 & response $\G(a\rightarrow\F b)$ & add \texttt{close}\\
+      K3 & precedence $\neg a\,\W\,b$ & reorder\\
+      \bottomrule
+    \end{tabular}
+    \vspace{6pt}
+
+    Each rule was checked at freeze to be \emph{not} enforced by the simulator itself
+    (AI2-THOR: no metal check in the microwave, no cookware check on the stove).
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Backup: grounding ablation (held-out scene)}
+  \small
+  \begin{tabular}{@{}lc@{}}
+    \toprule
+    Grounding method & Top-1 / MRR / unbound rate\\\midrule
+    Exact name match & \res{g-exact}\\
+    Name embedding only & \res{g-name}\\
+    Full encoder (name + profile + context) & \res{g-full}\\
+    LLM-drafted mapping (Auto Ontology style) & \res{g-llm}\\
+    \bottomrule
+  \end{tabular}
+  \vspace{10pt}
+
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+     & False rejection on H $\downarrow$ & C2 detection F1 $\uparrow$\\\midrule
+    Exact name match & \res{g-fr-exact} & \res{g-c2-exact}\\
+    Full encoder & \res{g-fr-full} & \res{g-c2-full}\\
+    \bottomrule
+  \end{tabular}
+  \vspace{8pt}
+
+  This tests refined H3: learned grounding should lower false rejection \emph{without} lowering C2 detection.
+\end{frame}
+
+\begin{frame}{Backup: how the demo works}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \footnotesize
+    \begin{itemize}
+      \item Robot program language: a small Python-like DSL (\texttt{find}, \texttt{goto\_object},
+        \texttt{pick\_up}, \texttt{put\_on}, \texttt{open}, \texttt{turn\_on}, \texttt{reject}, sensor reads, loops)
+      \item Robot 1 learned the house once with \texttt{explore()}; its map and object list are saved and reloaded
+      \item \textbf{Pre-check} (Robot 1): runs the program symbolically without moving the robot,
+        builds a predicted state trace, then (1) C2: every object must be in its own object list,
+        (2) K1 and K2 checked with the same LTLf evaluator
+      \item \textbf{Evaluator} (both robots): K1/K2 trace from simulator state, for measurement only
+    \end{itemize}
+    \column{0.44\textwidth}
+    \footnotesize
+    \textbf{Demo tally} (\res{demo-n} runs per scenario)\\[2pt]
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      Scenario & Robot 1 & Robot 2\\\midrule
+      A synonym accepted & \res{demoA-home} & \res{demoA-fresh}\\
+      B K1 stopped early & \res{demoB-home} & \res{demoB-fresh}\\
+      C absent obj.\ rejected & \res{demoC-home} & \res{demoC-fresh}\\
+      \bottomrule
+    \end{tabular}
+    \vspace{6pt}
+
+    {\scriptsize Run: \texttt{walk\_house.py --room Kitchen --kit --strip Toaster --seed 7 --profile home|fresh --mirror \ldots}}
+  \end{columns}
+\end{frame}
+
+\end{document}

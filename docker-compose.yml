@@ -1,0 +1,44 @@
+# Simulator (walk_house.py) servisleri. Kullanim icin bkz. DOCKER.md.
+#   sim           : WSLg penceresi + GPU (D3D12) - gunluk kullanim
+#   sim-headless  : sanal ekran + VNC (localhost:5900), yazilim render - WSLg/GPU yoksa
+x-sim-base: &sim-base
+  build: .
+  image: procthor-sim:latest
+  working_dir: /app
+  shm_size: 2gb
+  stdin_open: true
+  tty: true
+
+services:
+  sim:
+    <<: *sim-base
+    environment:
+      DISPLAY: ":0"
+      XDG_RUNTIME_DIR: /mnt/wslg/runtime-dir
+      PULSE_SERVER: /mnt/wslg/PulseServer
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib
+      MESA_D3D12_DEFAULT_ADAPTER_NAME: NVIDIA   # GTX 1650; baska GPU icin degistir
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - .:/app                                  # kod + .env + knowledge/runtime/traces diskte kalir
+      - ai2thor-cache:/root/.ai2thor            # Unity build'i (~1 GB) bir kez inip kalir
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - /mnt/wslg:/mnt/wslg
+      - /usr/lib/wsl:/usr/lib/wsl
+
+  sim-headless:
+    <<: *sim-base
+    profiles: ["headless"]
+    command: ["python3", "walk_house.py", "--windowed"]
+    environment:
+      HEADLESS: "1"
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    ports:
+      - "127.0.0.1:5900:5900"                   # VNC sifresiz -> yalnizca yerel erisim
+    volumes:
+      - .:/app
+      - ai2thor-cache:/root/.ai2thor
+
+volumes:
+  ai2thor-cache:

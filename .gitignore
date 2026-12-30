@@ -7,3 +7,22 @@ walk_house_selftest.png
 
 # API anahtari
 .env
+
+# demo: Robot 1 hafizasi (yerel, uretilen veri)
+demo/memory/
+
+# LaTeX ara dosyalari
+presentation/*.aux
+presentation/*.log
+presentation/*.nav
+presentation/*.out
+presentation/*.snm
+presentation/*.toc
+report/*.aux
+report/*.log
+report/*.out
+report/*.bbl
+report/*.blg
+
+# benchmark: konsol ciktilari (ham kayitlar bench/runs altinda ve git'te)
+bench/logs/

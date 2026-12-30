@@ -55,7 +55,18 @@
         "system_prompt_hash": { "$ref": "common.schema.json#/$defs/hash" },
         "attempts": { "type": "integer", "minimum": 1 },
         "latency_s": { "type": "number", "minimum": 0 },
-        "repair_errors": { "type": "array", "items": { "type": "string" } }
+        "repair_errors": { "type": "array", "items": { "type": "string" } },
+        "ltlf": {
+          "type": "object",
+          "description": "Where the proposed LTLf clauses came from (the program itself is described by the fields above). 'compiler' = tools/ltlf_compiler.py only, 'compiler+llm' = the compiler's clauses reviewed / extended by a model, 'human' = nothing was proposed, the clauses were typed.",
+          "required": ["source"],
+          "properties": {
+            "source": { "enum": ["compiler", "compiler+llm", "human"] },
+            "compiler_version": { "type": "string" },
+            "model": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
       },
       "additionalProperties": false
     },

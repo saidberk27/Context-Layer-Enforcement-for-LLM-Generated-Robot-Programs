@@ -15,6 +15,9 @@ Every step carries the robot pose, the held object and the truth value of every 
 dictionary whose status is 'implemented'. Atoms with an {obj} parameter are instantiated for the object
 names that appear as first argument of an object command in the program text (lower-cased).
 
+Every program is also translated to LTLf by tools/ltlf_compiler.py when it starts: the clauses are printed and
+stored under "ltlf" in the .meta.json sidecar (a failure of the compiler only prints one line).
+
 Known simplification: for a nested call such as turn_right(most_open_direction()), the outer
 'primitive_start' is written before its arguments are evaluated.
 
@@ -214,13 +217,33 @@ class RecordingRunner(robot_dsl.ProgramRunner):
         except Exception as e:
             print(f"trace recorder: disabled ({type(e).__name__}: {e})")
             self.rec = None
+        self.ltlf = self._compile_ltlf()
+
+    def _compile_ltlf(self):
+        """Every program that runs is translated to LTLf by tools/ltlf_compiler.py (deterministic, offline).
+        The result is printed, and stored in the .meta.json sidecar as a record of what the compiler said
+        at run time; tools/approve.py compiles again at review time, with the then-current atom dictionary."""
+        try:
+            import ltlf_compiler
+            result = ltlf_compiler.compile_tree(self.tree, RecordingRunner.atoms_doc)
+        except Exception as e:      # never break the simulation
+            print(f"ltlf compiler: failed ({type(e).__name__}: {e})")
+            return None
+        for c in result["clauses"]:
+            print(f"LTLf [{c['role']}] {c['id']}: {c['ltlf']['formula']}")
+        for n in result["notes"] + result["warnings"]:
+            print(f"LTLf note: {n}")
+        return result
 
     def _meta(self, outcome):
         panel = RecordingRunner.panel
-        return {"run_id": self.rec.run_id, "created_at": _iso_now(), "outcome": outcome,
+        meta = {"run_id": self.rec.run_id, "created_at": _iso_now(), "outcome": outcome,
                 "prompt": getattr(panel, "_prompt", ""), "program": self._text,
                 "source": getattr(panel, "source", ""), "gen_info": getattr(panel, "gen_info", ""),
                 "notes": list(self.notes), "error": self.error}
+        if self.ltlf:
+            meta["ltlf"] = self.ltlf
+        return meta
 
     def _call(self, n, env):
         name = n.func.id

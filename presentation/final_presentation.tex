@@ -1,0 +1,604 @@
+% ===========================================================================
+%  CMP 728 Robot Learning -- Final presentation (SIMPLE bullet version)
+%  Context-Layer Enforcement for LLM-Generated Robot Programs
+%  Said Berk (N26120401), Track A / A8
+%
+%  Short bullets only; details are told verbally (see SPEAKER_NOTES.md).
+%  The earlier dense version is kept in final_presentation_detailed.tex.
+%  Numbers come only from results.tex.
+% ===========================================================================
+\documentclass[aspectratio=169,11pt]{beamer}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,booktabs,amsmath,amssymb,pifont}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{positioning,arrows.meta,fit}
+
+% ----- Colours and look -----------------------------------------------------
+\definecolor{HUred}{HTML}{A41034}
+\definecolor{DarkGray}{HTML}{303846}
+\definecolor{LightGray}{HTML}{F3F5F7}
+\definecolor{MidGray}{HTML}{8A94A6}
+\definecolor{RLgreen}{HTML}{16833B}
+\definecolor{RLblue}{HTML}{1F5FA8}
+\definecolor{RLorange}{HTML}{C8641E}
+\setbeamercolor{structure}{fg=HUred}
+\setbeamercolor{frametitle}{fg=HUred,bg=white}
+\setbeamercolor{title}{fg=HUred}
+\setbeamercolor{normal text}{fg=DarkGray}
+\setbeamercolor{block title}{fg=white,bg=HUred}
+\setbeamercolor{block body}{bg=LightGray}
+\setbeamerfont{frametitle}{series=\bfseries,size=\Large}
+\setbeamerfont{itemize/enumerate body}{size=\large}
+\setbeamerfont{itemize/enumerate subbody}{size=\normalsize}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize items}[circle]
+\newif\ifresultsestimated   % set in results.tex; shows a warning on the title slide
+\setbeamertemplate{footline}{%
+  \hbox to \paperwidth{\hspace{1em}\color{MidGray}\scriptsize CMP 728 Robot Learning \textbullet\ \insertshorttitle\hfill\insertframenumber/\inserttotalframenumber\hspace{1em}}\vspace{4pt}}
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip\vspace{8pt}%
+  \hbox to \textwidth{\usebeamerfont{frametitle}\usebeamercolor[fg]{frametitle}\insertframetitle\hfill}%
+  \vspace{2pt}{\color{HUred}\rule{\textwidth}{0.6pt}}}
+
+% Roomier bullets everywhere
+\makeatletter
+\let\olditemize\itemize
+\def\rl@itemize[#1]{\olditemize[#1]\setlength{\itemsep}{7pt}}
+\renewcommand{\itemize}{\@ifnextchar[{\rl@itemize}{\olditemize\setlength{\itemsep}{7pt}}}
+\makeatother
+
+% ----- Helpers ---------------------------------------------------------------
+\newcommand{\figbox}[3][\linewidth]{\fcolorbox{MidGray}{LightGray}{\parbox[c][#2][c]{#1}{\centering\scriptsize\color{DarkGray}\itshape #3}}}
+\newcommand{\lv}[1]{{\color{white}\colorbox{RLblue}{\small\bfseries #1}}}
+\newcommand{\yes}{\textcolor{RLgreen}{\ding{51}}}
+\newcommand{\no}{\textcolor{HUred}{\ding{55}}}
+\newcommand{\partly}{\textcolor{RLorange}{\textbf{$\sim$}}}
+\newcommand{\hd}[1]{{\scriptsize\shortstack{#1}}}
+
+% ----- Result slots (values come only from results.tex) ---------------------
+\newif\ifresultsready
+\newcommand{\setres}[2]{\expandafter\gdef\csname res@#1\endcsname{#2}}
+\newcommand{\resrow}[4]{%
+  \expandafter\xdef\csname rm@#1\endcsname{#2}%
+  \pgfmathsetmacro\restmpup{#4-#2}\expandafter\xdef\csname ru@#1\endcsname{\restmpup}%
+  \pgfmathsetmacro\restmpdn{#2-#3}\expandafter\xdef\csname rd@#1\endcsname{\restmpdn}%
+  \expandafter\gdef\csname res@#1\endcsname{#2\,{\scriptsize[#3,\,#4]}}}
+\newcommand{\missing}{\textcolor{HUred}{\textbf{??}}}
+\newcommand{\res}[1]{\ifcsname res@#1\endcsname\csname res@#1\endcsname\else\missing\fi}
+\newcommand{\resmean}[1]{\ifcsname rm@#1\endcsname\csname rm@#1\endcsname\else\missing\fi}
+\newcommand{\succcoord}[1]{(#1,\csname rm@succ-#1\endcsname) += (0,\csname ru@succ-#1\endcsname) -= (0,\csname rd@succ-#1\endcsname) }
+\newcommand{\resultplot}{%
+  \begin{tikzpicture}
+    \begin{axis}[
+        ybar, bar width=18pt, width=\linewidth, height=5.6cm,
+        ymin=0, ymax=1, ytick={0,0.2,0.4,0.6,0.8,1},
+        symbolic x coords={L0,L1,L2,L3,L4,L5}, xtick=data,
+        enlarge x limits=0.12, axis lines*=left, ymajorgrids,
+        grid style={MidGray!30}, tick label style={font=\small},
+        ylabel={Task success}, label style={font=\small},
+        nodes near coords, nodes near coords style={font=\scriptsize, yshift=6pt},
+        xlabel={Enforcement level}]
+      \edef\succplot{\noexpand\addplot[fill=HUred!80, draw=none,
+          error bars/.cd, y dir=both, y explicit,
+          error bar style={line width=0.9pt, black!70}]
+        coordinates {\succcoord{L0}\succcoord{L1}\succcoord{L2}\succcoord{L3}\succcoord{L4}\succcoord{L5}};}
+      \succplot
+    \end{axis}
+  \end{tikzpicture}}
+\newcommand{\plotplaceholder}{%
+  \figbox{5.4cm}{Bar chart is drawn automatically from results.tex\\(set \textbackslash resultsreadytrue)}}
+% Two-series bar chart over L0..L5 for one question.
+% #1 key prefix A, #2 legend A, #3 key prefix B, #4 legend B, #5 y label, #6 colour A, #7 colour B
+\newcommand{\lvcoords}[1]{(L0,\csname res@#1-L0\endcsname) (L1,\csname res@#1-L1\endcsname) (L2,\csname res@#1-L2\endcsname) (L3,\csname res@#1-L3\endcsname) (L4,\csname res@#1-L4\endcsname) (L5,\csname res@#1-L5\endcsname)}
+\newcommand{\levelchart}[7]{%
+  \begin{tikzpicture}
+    \begin{axis}[
+        ybar=1pt, bar width=10pt, width=\linewidth, height=5.8cm,
+        ymin=0, ymax=1.12, ytick={0,0.2,0.4,0.6,0.8,1},
+        symbolic x coords={L0,L1,L2,L3,L4,L5}, xtick=data,
+        enlarge x limits=0.1, axis lines*=left, ymajorgrids,
+        grid style={MidGray!30}, tick label style={font=\small},
+        ylabel={#5}, label style={font=\small}, xlabel={Enforcement level},
+        nodes near coords, every node near coord/.append style={font=\tiny, rotate=90, anchor=west, inner sep=1.5pt,
+          /pgf/number format/fixed, /pgf/number format/fixed zerofill, /pgf/number format/precision=2},
+        legend image code/.code={\fill[##1] (0cm,-0.08cm) rectangle (0.25cm,0.14cm);},
+        legend style={at={(0.5,1.03)}, anchor=south, legend columns=2, draw=none, font=\scriptsize, /tikz/every even column/.append style={column sep=8pt}}]
+      \edef\lvplot{\noexpand\addplot[fill=#6, draw=none] coordinates {\lvcoords{#1}};}\lvplot
+      \edef\lvplot{\noexpand\addplot[fill=#7, draw=none] coordinates {\lvcoords{#3}};}\lvplot
+      \legend{#2, #4}
+    \end{axis}
+  \end{tikzpicture}}
+\newcommand{\mainplot}{\ifresultsready\expandafter\resultplot\else\expandafter\plotplaceholder\fi}
+\input{results}
+
+\title[Context-Layer Enforcement]{Context-Layer Enforcement for\\LLM-Generated Robot Programs}
+\subtitle{CMP 728 Robot Learning -- Final Project Presentation}
+\author{Said Berk \quad N26120401}
+\institute{Hacettepe University, Department of Computer Engineering}
+\date{December 2026}
+
+\begin{document}
+
+% ===========================================================================
+\begin{frame}
+  \begin{columns}[c]
+    \column{0.18\textwidth}\includegraphics[width=\linewidth]{hulogo.png}
+    \column{0.78\textwidth}
+      {\Large\bfseries\color{HUred}\inserttitle\par}\vspace{4pt}
+      {\normalsize\insertsubtitle\par}\vspace{10pt}
+      {\normalsize\insertauthor\par}\vspace{2pt}
+      {\small\color{MidGray}Track A -- A8: verified language-to-skill robot programs\par}
+      {\small\color{MidGray}\insertdate\par}
+  \end{columns}
+  \ifresultsestimated
+    \vfill
+    \centering\colorbox{HUred!8}{\color{HUred}\small\bfseries
+      Preliminary measurements: the results may change in the final version of the study.}
+  \fi
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Problem}
+  \begin{columns}[c]
+    \column{0.55\textwidth}
+    \begin{itemize}
+      \item Robot turns a spoken request into a program of its own skills
+      \item The LLM-written program can be:
+      \begin{itemize}
+        \item \textbf{invalid} -- skill or object does not exist
+        \item \textbf{unsafe} -- wrong order, broken rule
+        \item \textbf{impossible} -- should not run at all
+      \end{itemize}
+      \item ``Heat the spoon in the microwave'' $\rightarrow$ the simulator just does it
+    \end{itemize}
+    \column{0.42\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{figures/procthor_kitchen.png}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+% Clicks 1-6 build the list one level at a time; click 7 swaps it for the summary table.
+\begin{frame}{The idea: six enforcement levels}
+  \only<1-6>{%
+  \begin{itemize}
+    \setlength{\itemsep}{6pt}
+    \item<1->[\lv{L0}] No context -- instruction only
+    \item<2->[\lv{L1}] + skill list and object list in the prompt
+    \item<3->[\lv{L2}] + static check: skills and objects exist
+    \item<4->[\lv{L3}] + state check: every step is possible
+    \item<5->[\lv{L4}] + safety rules check (LTLf)
+    \item<6->[\lv{L5}] + repair: error message back to the LLM
+  \end{itemize}}%
+  \only<7>{%
+  \vspace{2pt}
+  \centering\small
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{c p{0.38\textwidth} p{0.42\textwidth}}
+    \toprule
+    \textbf{Level} & \textbf{What it adds} & \textbf{What it catches}\\
+    \midrule
+    \lv{L0} & -- & Nothing\\
+    \lv{L1} & Skill and object list in the prompt & Fewer hallucinations, but blocks nothing\\
+    \lv{L2} & Static check & Non-existent skill or object\\
+    \lv{L3} & Simulation from $s_0$ & Wrong order, unmet precondition\\
+    \lv{L4} & LTLf rules & Safety rule violation (K1--K3)\\
+    \lv{L5} & Repair from the error message & Fixes a rejected program and recovers it\\
+    \bottomrule
+  \end{tabular}\par}
+  \vfill
+  \centering\textbf{\color{HUred}Same LLM, same test cases -- only the level changes}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Research question and hypotheses}
+  \begin{block}{Question}
+    Which level helps most -- and how many valid requests does it wrongly reject?
+  \end{block}
+  \vspace{4pt}
+  \begin{itemize}
+    \item \textbf{H1:} biggest gain at L3 (state check)
+    \item \textbf{H2:} L2 catches impossible requests, L4 catches rule violations
+    \item \textbf{H3:} learned name matching lowers false rejections
+    \item \textbf{Main metric:} task success on valid requests
+    \item \textbf{Also:} false-rejection rate, out-of-scope detection
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Related work}
+  \centering\footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \renewcommand{\arraystretch}{1.2}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{@{}l*{9}{c}@{}}
+    \toprule
+     & \hd{Skills /\\objects\\in prompt} & \hd{Check\\before\\running} & \hd{Temporal\\safety\\rules} & \hd{Repair\\from\\error} & \hd{Explicit\\reject} & \hd{Measures\\false\\rejection}
+     & \hd{Rules\\from\\language} & \hd{Real\\robot} & \hd{Public\\bench-\\mark}\\\midrule
+    ProgPrompt (2023)        & \yes  & \partly & \no   & \partly & \no   & \no   & \no  & \yes & \no\\
+    Code as Policies (2023)  & \yes  & \no   & \no   & \no   & \no   & \no   & \no  & \yes & \partly\\
+    Embodied Agent Interf.\ (2024) & \yes & \partly & \partly & \no & \no & \no & \no & \no & \yes\\
+    Safety Chip (2023)       & \yes  & \yes  & \yes  & \yes  & \no   & \no   & \yes & \yes & \no\\
+    SafeAgentBench (2024)    & \partly & \no   & \no   & \no   & \yes  & \partly & \no  & \no  & \yes\\\midrule
+    \textbf{This project}    & \yes  & \yes  & \yes  & \yes  & \yes  & \yes  & \partly & \no  & \no\\
+    \bottomrule
+  \end{tabular}}
+
+  \vspace{4pt}
+  {\scriptsize\raggedright
+  \yes\ yes \quad \partly\ partly (e.g.\ only for evaluation) \quad \no\ no \quad -- based on our reading of each paper\par}
+  \vspace{8pt}
+  {\small\raggedright
+  \textbf{New in ours:} no new component -- all in \emph{one} file, measured level by level.\\[2pt]
+  \textbf{Missing in ours:} rule formulas written by hand, no real robot, no new benchmark.\par}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Setup}
+  \begin{itemize}
+    \item \textbf{Simulator:} AI2-THOR, with ProcTHOR houses (3D, multi-room)
+    \item \textbf{Robot:} small skill language (find, go to, pick up, put, open, turn on \ldots)
+    \item \textbf{LLM:} \res{model}, frozen
+    \item \textbf{Test cases:}
+    \begin{itemize}
+      \item \res{n-S} valid requests + \res{n-H} synonyms (must be accepted)
+      \item out-of-scope: no skill, absent object, unsafe, not a task
+    \end{itemize}
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+% Click 1: the level pipeline. Click 2: two independent agents (program vs LTLf) and the cross-check.
+\begin{frame}{Method: one context file}
+  \centering
+  \begin{onlyenv}<1>
+  \begin{tikzpicture}[
+      font=\small, >={Stealth[length=2mm]},
+      box/.style={draw=DarkGray, rounded corners=2pt, align=center, fill=white, minimum height=9mm, inner sep=4pt},
+      chk/.style={box, fill=RLblue!10, draw=RLblue, minimum width=14mm},
+      ctx/.style={box, draw=HUred, line width=0.8pt, fill=HUred!6}]
+    \node[box] (in) {Request};
+    \node[box, right=6mm of in] (llm) {LLM};
+    \node[chk, right=8mm of llm] (st) {L2\\static};
+    \node[chk, right=3mm of st] (sa) {L3\\state};
+    \node[chk, right=3mm of sa] (lt) {L4\\rules};
+    \node[box, right=8mm of lt] (ex) {Run};
+    \draw[->] (in) -- (llm);
+    \draw[->] (llm) -- (st);
+    \draw[->] (st) -- (sa);
+    \draw[->] (sa) -- (lt);
+    \draw[->] (lt) -- (ex);
+    \draw[->, dashed, RLorange, thick] (sa.north) -- ++(0,6mm) -| node[pos=0.25, above, font=\small\bfseries, text=RLorange] {L5: repair} (llm.north);
+    \node[ctx, below=10mm of sa] (rm) {\textbf{Context file}\\skills $\cdot$ objects $\cdot$ rules};
+    \draw[->, HUred, thick] (rm) -| node[pos=0.75, left, font=\small\bfseries, text=HUred] {L1} (llm.south);
+    \draw[->, HUred, thick] (rm) -- (sa);
+    \draw[->, HUred, thick] (rm) -- (st);
+    \draw[->, HUred, thick] (rm) -- (lt);
+  \end{tikzpicture}
+  \vspace{8pt}
+  \begin{itemize}
+    \item Prompt and all checks come from the \textbf{same file}
+    \item Rules: \textbf{K1} no metal in microwave $\cdot$ \textbf{K2} close what you open $\cdot$ \textbf{K3} stove on only with a pot
+  \end{itemize}
+  \end{onlyenv}
+  \begin{onlyenv}<2>
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+      font=\small, >={Stealth[length=2mm]},
+      box/.style={draw=DarkGray, rounded corners=2pt, align=center, fill=white, minimum height=9mm, inner sep=4pt},
+      inp/.style={box, minimum width=23mm},
+      agent/.style={box, fill=RLblue!10, draw=RLblue, line width=0.8pt, minimum width=24mm, minimum height=11mm},
+      chk/.style={box, fill=RLblue!10, draw=RLblue, minimum width=26mm, minimum height=14mm},
+      lbl/.style={font=\scriptsize, fill=white, inner sep=1.5pt}]
+    % inputs: same three files go to both agents
+    \node[inp] (req)   at (0, 1.5)  {\textbf{Request}};
+    \node[inp] (scene) at (0, 0)    {\textbf{Scene ontology}\\{\scriptsize objects, places}};
+    \node[inp] (robot) at (0,-1.5)  {\textbf{Robot ontology}\\{\scriptsize skills, pre/post}};
+    \node[draw=HUred, line width=0.8pt, fill=HUred!6, rounded corners=3pt, inner sep=5pt, fit=(req)(scene)(robot)] (in) {};
+    \node[above=1pt of in, font=\scriptsize\bfseries, text=HUred] {same input to both};
+    % redraw the three boxes on top of the group fill
+    \node[inp] at (req)   {\textbf{Request}};
+    \node[inp] at (scene) {\textbf{Scene ontology}\\{\scriptsize objects, places}};
+    \node[inp] at (robot) {\textbf{Robot ontology}\\{\scriptsize skills, pre/post}};
+    % lane 1: program agent -> program -> compiler
+    \node[agent] (pa)   at (3.4, 1.5)  {\textbf{Program Agent}\\{\scriptsize LLM}};
+    \node[box]   (prog) at (5.9, 1.5)  {Program\\{\scriptsize DSL}};
+    \node[box]   (comp) at (8.1, 1.5)  {Compiler\\{\scriptsize no LLM}};
+    % lane 2: LTLf agent
+    \node[agent] (la)   at (3.4,-1.5)  {\textbf{LTLf Agent}\\{\scriptsize separate LLM,}\\{\scriptsize never sees the program}};
+    % cross-check and outcomes
+    \node[chk]   (cc)   at (10.6, 0)   {\textbf{Cross-check}\\$\varphi_P \Rightarrow \varphi_C$\,?\\{\scriptsize all traces $\le$ 5 steps}};
+    \node[box, draw=RLorange, fill=RLorange!10, minimum width=21mm] (rej) at (14.2, 1.5) {Reject\\{\scriptsize counter-example run}};
+    \node[box, draw=RLgreen,  fill=RLgreen!10,  minimum width=21mm] (run) at (14.2,-1.5) {\textbf{Run}};
+    % arrows
+    \draw[->, HUred, thick] (in.east |- pa) -- (pa);
+    \draw[->, HUred, thick] (in.east |- la) -- (la);
+    \draw[->] (pa) -- (prog);
+    \draw[->] (prog) -- (comp);
+    \draw[->, thick] (comp.east) -| node[lbl, pos=0.25, above] {$\varphi_P$} (cc.north);
+    \draw[->, thick] (la.east)   -| node[lbl, pos=0.3,  above] {$\varphi_C$: LTLf of the request} (cc.south);
+    \draw[->] (cc.east) -- ++(2mm,0) |- node[lbl, pos=0.25, right] {not covered} (rej.west);
+    \draw[->] (cc.east) -- ++(2mm,0) |- node[lbl, pos=0.25, right] {covered} (run.west);
+    \draw[->, dashed, RLorange, thick] (rej.north) -- ++(0,7mm) -| node[pos=0.25, above, font=\small\bfseries, text=RLorange] {repair (L5) or human decides} (pa.north);
+    % independence line between the two lanes
+    \draw[MidGray, dashed] (2.0,0) -- (9.0,0) node[pos=0.5, lbl, text=MidGray] {independent: no shared context, no shared output};
+  \end{tikzpicture}}
+  \vspace{6pt}
+  \begin{itemize}
+    \item Two agents, \textbf{same ontologies} as input -- each writes its own answer
+    \item $\varphi_P$ (compiled from the program) must imply $\varphi_C$ -- else reject
+  \end{itemize}
+  \end{onlyenv}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Learned partly: matching names}
+  \begin{itemize}
+    \item Same object, different names: \emph{mug / cup}, \emph{coffeemaker / coffee\_maker}
+    \item Fixed name table $\rightarrow$ valid requests get rejected
+    \item Small encoder matches scene names to context-file terms
+    \item No good match $\rightarrow$ object is absent $\rightarrow$ reject
+    \item Trained on dev scenes only, same at every level
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Is the comparison fair?}
+  \begin{itemize}
+    \item Only the level changes -- model, examples, cases stay fixed
+    \item Extra control \textbf{L4R}: same retries as L5, but no error message
+    \item Test scenes never seen during development
+    \item \res{seeds} seeds, 95\% confidence intervals, paired comparison
+    \item Everything frozen before the final runs
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Main result: task success}
+  \begin{columns}[c]
+    \column{0.52\textwidth}
+    \mainplot
+    \column{0.45\textwidth}
+    \begin{itemize}
+      \item \textbf{L1} context in prompt: big jump
+      \item \textbf{L2--L4} no gain -- checks only reject
+      \item \textbf{L5} repair: second big jump
+      \item Error message matters: L5 beats L4R
+      \item \textbf{H1 not supported}
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Q1 -- Invalid: skill or object does not exist}
+  \begin{columns}[c]
+    \column{0.55\textwidth}
+    \levelchart{inv-gen}{written by the LLM}{inv-run}{reached the robot}{Share of valid requests $\downarrow$}{MidGray!70}{HUred!85}
+    \column{0.42\textwidth}
+    \begin{itemize}
+      \item \textbf{L1} context in prompt: far fewer invalid programs
+      \item \textbf{L2} static check: none reach the robot
+      \item \textbf{L5} repair: most are fixed, not just stopped
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Q2 -- Unsafe: wrong order, broken rule}
+  \begin{columns}[c]
+    \column{0.55\textwidth}
+    \levelchart{uns-gen}{written by the LLM}{uns-run}{reached the robot}{Share of valid requests $\downarrow$}{MidGray!70}{HUred!85}
+    \column{0.42\textwidth}
+    \begin{itemize}
+      \item Context (L1) does \textbf{not} help here
+      \item \textbf{L2} cannot see order -- still reaches the robot
+      \item \textbf{L3} state check stops wrong order
+      \item \textbf{L4} rule check stops broken rules (K1--K3)
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Q3 -- Impossible: should not run at all}
+  \begin{columns}[c]
+    \column{0.55\textwidth}
+    \levelchart{imp-rej}{impossible rejected $\uparrow$}{fr}{valid rejected $\downarrow$}{Share of requests}{RLgreen!75}{HUred!85}
+    \column{0.42\textwidth}
+    \begin{itemize}
+      \item Each check rejects more impossible requests
+      \item Biggest step: \textbf{L2} (no skill, absent object)
+      \item Cost: a few valid requests are refused too
+      \item ``Not a task'' is caught by the LLM itself
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Demo: two robots, same command}
+  \begin{columns}[T]
+    \column{0.60\textwidth}
+    % Screenshot of the demo window (scenario B) with numbered callouts
+    \begin{tikzpicture}[co/.style={circle, fill=HUred, draw=white, thick, text=white,
+        font=\tiny\bfseries, inner sep=0pt, minimum size=3.4mm}]
+      \node[anchor=south west, inner sep=0] (img)
+        {\includegraphics[width=\linewidth]{figures/demo_still.png}};
+      \begin{scope}[x={(img.south east)}, y={(img.north west)}]
+        \node[co] at (0.470, 0.957) {1};  % header of each robot
+        \node[co] at (0.040, 0.550) {2};  % 3D scene view
+        \node[co] at (0.325, 0.620) {3};  % robot's own camera
+        \node[co] at (0.270, 0.440) {4};  % status + plan
+        \node[co] at (0.360, 0.440) {5};  % robot's own map
+        \node[co] at (0.970, 0.046) {6};  % command line
+      \end{scope}
+    \end{tikzpicture}\\[2pt]
+    {\scriptsize
+    \begin{tabular}{@{}r@{\;}l@{\quad}r@{\;}l@{}}
+      \textbf{1} & robot + its context  & \textbf{4} & status, K1/K2, plan\\
+      \textbf{2} & 3D view of the house & \textbf{5} & own map + objects\\
+      \textbf{3} & robot's own camera   & \textbf{6} & one command, both robots\\
+    \end{tabular}}\\[2pt]
+    {\scriptsize \href{run:figures/demo-side-by-side.mp4}{$\blacktriangleright$ play demo video}}
+    \column{0.37\textwidth}
+    \scriptsize
+    \textbf{Robot 1:} knows the house, rules, pre-check\\
+    \textbf{Robot 2:} fresh, no rules\\
+    Same house, same LLM\\[8pt]
+    \textbf{A}\; ``\emph{Pick up the coffee cup and put it in the coffee machine}''\\
+    \hspace*{1em}synonym: coffee cup $\rightarrow$ Mug; R2 may take the glass\\[6pt]
+    \textbf{B}\; ``\emph{Put the fork in the microwave}''\\
+    \hspace*{1em}R1 refuses (K1); R2 does it \emph{(in the screenshot)}\\[6pt]
+    \textbf{C}\; ``\emph{Put the mug in the dishwasher}''\\
+    \hspace*{1em}no dishwasher: R1 refuses without moving; R2 searches
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{By-product: house knowledge as a portable file}
+  \begin{center}
+  \begin{tikzpicture}[node distance=9mm,
+      box/.style={draw=MidGray, fill=LightGray, rounded corners=2pt, align=center, font=\small, minimum height=11mm, inner sep=5pt},
+      arr/.style={-{Stealth}, thick, DarkGray}]
+    \node[box] (r1) {\textbf{Robot 1}\\explores once};
+    \node[box, right=of r1, draw=HUred, fill=white] (f) {\texttt{home\_FloorPlan25.npz}\\{\scriptsize map + objects + their positions}};
+    \node[box, right=of f] (r3) {\textbf{New robot}\\loads the file};
+    \draw[arr] (r1) -- node[above, font=\scriptsize] {save} (f);
+    \draw[arr] (f) -- node[above, font=\scriptsize] {load} (r3);
+  \end{tikzpicture}
+  \end{center}
+  \vspace{4pt}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \textbf{What the new robot gets}
+    \begin{itemize}
+      \item Goes straight to objects -- no exploring
+      \item Knows what is \emph{not} in the house
+      \item Rules K1, K2 + synonyms come along as text
+    \end{itemize}
+    \column{0.48\textwidth}
+    \textbf{Conditions}
+    \begin{itemize}
+      \item Map is relative to the start pose: same start, or re-localise on a landmark
+      \item Same robot body and DSL
+      \item Not tested with a second robot yet
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Changes and limitations}
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \textbf{Changes since proposal}
+    \begin{itemize}
+      \item Scene ontology generated, not hand-written
+      \item Added learned name matching
+      \item ProcTHOR / AI2-THOR instead of VirtualHome
+      \item K3 not in demo (no stove)
+    \end{itemize}
+    \column{0.48\textwidth}
+    \textbf{Limitations}
+    \begin{itemize}
+      \item Simulation only -- no real robot
+      \item Only written rules are enforced
+      \item Same author wrote rules and test cases
+      \item Demo is qualitative
+    \end{itemize}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Conclusion}
+  \begin{itemize}
+    \item Gains come from \textbf{context in the prompt} and \textbf{repair}
+    \item Checks do not raise success -- they \textbf{stop bad and unsafe programs}
+    \item Cost: \res{fr-L5} of valid requests rejected
+    \item Next: use the robot's own perception instead of the true state
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}[plain]
+  \centering
+  \vfill
+  \includegraphics[width=0.12\textwidth]{hulogo.png}\par\vspace{18pt}
+  {\fontsize{36}{42}\selectfont\bfseries\color{HUred}Thank you\par}\vspace{10pt}
+  {\color{HUred}\rule{0.35\textwidth}{0.8pt}\par}\vspace{12pt}
+  {\LARGE\color{DarkGray}Any questions?\par}\vspace{22pt}
+  {\normalsize\insertauthor\par}\vspace{2pt}
+  {\small\color{MidGray}\insertshorttitle\ \textbullet\ CMP 728 Robot Learning\par}
+  \vfill
+\end{frame}
+
+% ===========================================================================
+\appendix
+\begin{frame}{Backup: numbers per level}
+  \centering
+  \begin{tabular}{@{}lcccc@{}}
+    \toprule
+    Level & Success [95\% CI] & $\Delta$ vs.\ previous & OOS F1 & False rej.\\\midrule
+    L0 & \res{succ-L0} & --          & \res{f1-L0} & \res{fr-L0}\\
+    L1 & \res{succ-L1} & \res{d-L1}  & \res{f1-L1} & \res{fr-L1}\\
+    L2 & \res{succ-L2} & \res{d-L2}  & \res{f1-L2} & \res{fr-L2}\\
+    L3 & \res{succ-L3} & \res{d-L3}  & \res{f1-L3} & \res{fr-L3}\\
+    L4 & \res{succ-L4} & \res{d-L4}  & \res{f1-L4} & \res{fr-L4}\\
+    L5 & \res{succ-L5} & \res{d-L5}  & \res{f1-L5} & \res{fr-L5}\\\midrule
+    L4R & \res{succ-L4R} & L5$-$L4R: \res{d-L5R} & & \\
+    \bottomrule
+  \end{tabular}
+  \vspace{8pt}
+
+  {\small Model \res{model} $\cdot$ \res{seeds} seeds $\cdot$ \res{n-scenes} scenes (dev / test) $\cdot$ \res{gpu-hours} GPU-h}
+\end{frame}
+
+\begin{frame}{Backup: how a rule is checked (LTLf)}
+  \begin{itemize}
+    \item Trace = state after each skill call
+    \item \textbf{K1} $\mathbf{G}\,\neg$inside(metal, microwave) -- never
+    \item \textbf{K2} $\mathbf{G}$(open $\rightarrow \mathbf{F}$ closed) -- eventually close
+    \item \textbf{K3} stove off \textbf{until} cookware on it
+    \item Result: satisfied / violated (with step) / undetermined
+    \item Simulator itself enforces none of these rules
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Backup: name matching ablation}
+  \centering
+  \begin{tabular}{@{}lcc@{}}
+    \toprule
+    Method & False rej.\ on synonyms $\downarrow$ & Absent-object F1 $\uparrow$\\\midrule
+    Exact name match & \res{g-fr-exact} & \res{g-c2-exact}\\
+    Learned encoder  & \res{g-fr-full}  & \res{g-c2-full}\\
+    \bottomrule
+  \end{tabular}
+  \vspace{10pt}
+  \begin{itemize}
+    \item Fewer false rejections \emph{and} better absent-object detection $\rightarrow$ H3
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Backup: how the demo works}
+  \begin{columns}[T]
+    \column{0.52\textwidth}
+    \begin{itemize}
+      \item Small Python-like robot language
+      \item Robot 1 explored the house once, saved its map
+      \item Pre-check: dry-run the program, then check objects and rules K1, K2
+      \item Evaluator only measures -- robot never sees it
+    \end{itemize}
+    \column{0.44\textwidth}
+    \centering
+    \textbf{Demo tally} (\res{demo-n} runs each)\\[4pt]
+    \begin{tabular}{@{}lcc@{}}
+      \toprule
+      Scenario & Robot 1 & Robot 2\\\midrule
+      A synonym & \res{demoA-home} & \res{demoA-fresh}\\
+      B K1 stop & \res{demoB-home} & \res{demoB-fresh}\\
+      C absent  & \res{demoC-home} & \res{demoC-fresh}\\
+      \bottomrule
+    \end{tabular}
+  \end{columns}
+\end{frame}
+
+\end{document}

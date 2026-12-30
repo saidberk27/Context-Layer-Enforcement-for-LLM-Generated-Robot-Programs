@@ -1,0 +1,2 @@
+# Container icinde calisan kabuk betikleri CRLF olmamali
+*.sh text eol=lf

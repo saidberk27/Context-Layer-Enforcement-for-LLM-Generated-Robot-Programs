@@ -14,12 +14,16 @@ Files read with `<let src=...>` are resolved relative to the `.poml` file.
 | Prompt | Runs | Reads itself | Context the caller must pass | Output |
 |---|---|---|---|---|
 | `designer.poml` | once per robot / question-bank revision | `robot/robot.json`, `environment/questions/seed.json` | none | JSON object: new questions, sections, gaps, notes |
-| `extractor.poml` | once per camera frame, vision-capable model | `robot/robot.json` | `frame` {id, image_path, pose{x,y,heading_deg,pitch_deg}}, `detections` [{label, bearing_deg, range_m, height_m}], `map_text`, `wanted` [feature names] | JSON array of observations; harness adds ids, timestamps, extractor info and the frame as evidence |
+| `extractor.poml` | once per camera frame, vision-capable model | `robot/robot.json` | `frame` {id, pose{x,y,heading_deg,pitch_deg}}, `detections` [{label, bearing_deg, range_m, height_m}], `map_text`, `wanted` [feature names]; the image itself is attached by `run_agents.py extract` as an `image_url` part, not by POML | JSON array of observations; harness adds ids, timestamps, extractor info and the frame as evidence |
 | `answerer.poml` | once per environment, after extraction | `robot/robot.json`, `environment/questions/seed.json` | `observations`, `priors`, `decisions` (see below) | JSON array of answers, one per question |
 
-A fourth prompt, `ltlf.poml`, is used by `tools/approve.py --suggest`. Context: `prompt`, `program`,
-`explanation` [lines], `objects` (text), `atoms` [{name, description, status}], `decisions`
-[{id, kind, statement_en}]. Output: `{clauses: [{id, role, nl, formula}], missing_atoms, notes}`.
+A fourth prompt, `ltlf_spec.md`, belongs to the **LTLf subagent** (`tools/ltlf_agent.py`, used by
+`tools/approve.py --suggest`, `run_agents.py ltlf` and the simulator UI). It is a plain template, not POML, because the
+simulator calls it too and must not need `poml`. The model sees **only the command, never the program**, and writes the
+LTLf clauses of what was asked. `tools/ltlf_spec.py` then checks whether the program's compiled clauses (from the
+deterministic `tools/ltlf_compiler.py`) guarantee each of them. Placeholders filled by the harness: `{{atoms}}`,
+`{{classes}}`, `{{decisions}}`; the user message is `Command: <text>`. Output: `{clauses: [{id, role, nl, formula}],
+missing_atoms, notes}`. The harness drops clauses that do not parse, use unknown atoms or repeat an id.
 
 ## Context the answerer expects (flat, pre-formatted)
 

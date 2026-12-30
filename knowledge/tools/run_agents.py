@@ -13,7 +13,19 @@
     python knowledge/tools/run_agents.py wrap-observations --reply REPLY.json --frame-id F \
         --pose x,y,heading,pitch --extractor-id ID --kind vlm|llm|deterministic [--model M] --out FILE.jsonl
         turn an extractor model's reply (JSON array) into schema-valid observation lines (appended to FILE).
-        Rendering extractor.poml with a camera image and sending it to a vision model is not done here.
+
+    python knowledge/tools/run_agents.py extract --image F.png --frame-id F --pose x,y,heading,pitch \
+        --extractor-id ID --out FILE.jsonl [--detections D.json] [--map-file M.txt] [--dry-run]
+        render extractor.poml, attach the image as an OpenAI-style image_url part, ask the model (it must
+        accept images), keep the raw reply under environment/observations/_replies/, and wrap it as above.
+        Nothing writes frames, detections or maps from the simulator yet: you supply those files.
+
+    python knowledge/tools/run_agents.py ltlf (--run-id RUN | --program-file F) [--prompt TEXT] [--no-llm] [--dry-run]
+        the LTLf agent (tools/ltlf_agent.py): the compiler turns the program into LTLf clauses (offline), then the
+        LLM writes the LTLf of the command alone (it never sees the program), and the clauses the program does not
+        guarantee are added, with a counterexample run for each. The proposal is saved under
+        runtime/proposals/ for a human to review; tools/approve.py does the same during approval.
+        --no-llm: compiler only (no network, no poml). --prompt is taken from the run's sidecar if not given.
 
 Needs: pip install poml "jsonschema>=4.18";  the LLM is the project's llm_client (CLINE_API_KEY in .env).
 Nothing here has been run yet.
@@ -337,9 +349,92 @@ def cmd_wrap(args):
     return 1 if bad else 0
 
 
+def cmd_extract(args):
+    """One camera frame -> observations, through a vision-capable model."""
+    import base64
+    image = Path(args.image)
+    if not image.exists():
+        print(f"no image {image}")
+        return 1
+    detections = load_json(args.detections) if args.detections else []
+    map_text = Path(args.map_file).read_text(encoding="utf-8") if args.map_file else ""
+    try:
+        x, y, heading, pitch = (float(v) for v in args.pose.split(","))
+    except ValueError:
+        print("--pose must be x,y,heading,pitch (numbers)")
+        return 1
+    if args.wanted:
+        wanted = [w.strip() for w in args.wanted.split(",") if w.strip()]
+    else:
+        bank = load_json(KNOWLEDGE_DIR / "environment" / "questions" / "seed.json")
+        wanted = sorted({h for q in bank["questions"] for h in q.get("extraction_hints", [])})
+    context = {"frame": {"id": args.frame_id, "pose": {"x": x, "y": y, "heading_deg": heading, "pitch_deg": pitch}},
+               "detections": detections, "map_text": map_text, "wanted": wanted}
+    messages = render("extractor.poml", context)
+    mime = "image/jpeg" if image.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    data_url = f"data:{mime};base64," + base64.b64encode(image.read_bytes()).decode("ascii")
+    last = messages[-1]       # the image goes into the last user message as an OpenAI-style content part
+    last["content"] = [{"type": "text", "text": last["content"]},
+                       {"type": "image_url", "image_url": {"url": data_url}}]
+    if args.dry_run:
+        show([{"role": m["role"], "content": m["content"] if isinstance(m["content"], str)
+               else m["content"][0]["text"] + f"\n[image attached: {image.name}, {image.stat().st_size} bytes]"}
+              for m in messages])
+        return 0
+    text, model = ask(messages)
+    audit = KNOWLEDGE_DIR / "environment" / "observations" / "_replies" / f"{re.sub(r'[^A-Za-z0-9._-]', '-', args.frame_id)}.txt"
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    audit.write_text(text, encoding="utf-8", newline="\n")
+    return cmd_wrap(argparse.Namespace(reply=str(audit), frame_id=args.frame_id, pose=args.pose,
+                                       extractor_id=args.extractor_id, kind="vlm", model=model, out=args.out))
+
+
+def cmd_ltlf(args):
+    import ltlf_agent       # imported here: ltlf_agent itself imports this module
+    import robot_dsl
+    meta = {}
+    if args.run_id:
+        sidecar = KNOWLEDGE_DIR / "runtime" / "traces" / f"{args.run_id}.meta.json"
+        if not sidecar.exists():
+            print(f"no sidecar {sidecar}")
+            return 1
+        meta = load_json(sidecar)
+    prompt = args.prompt or meta.get("prompt", "")
+    program = (Path(args.program_file).read_text(encoding="utf-8").strip("\n")
+               if args.program_file else meta.get("program", ""))
+    if not program:
+        print("give --run-id (a run with a .meta.json sidecar) or --program-file")
+        return 1
+    use_llm = not args.no_llm
+    if use_llm and not prompt:
+        print("the model review needs the command: give --prompt (or --no-llm for the compiler alone)")
+        return 1
+    atoms_doc = load_json(KNOWLEDGE_DIR / "runtime" / "atoms" / "atoms.core.json")
+    decisions = [d for _, d in load_dir("runtime/human_decisions/*.json") if d["status"] == "active"]
+    try:
+        proposal = ltlf_agent.run(prompt, program, atoms_doc, decisions, use_llm=use_llm, dry_run=args.dry_run)
+    except robot_dsl.ProgramError as e:
+        print("the program does not compile:", e)
+        return 1
+    if proposal.get("dry_run"):
+        return 0
+    ltlf_agent.print_proposal(proposal)
+    out = KNOWLEDGE_DIR / "runtime" / "proposals" / f"ltlf-{now_iso().replace(':', '')}.json"
+    write_json(out, {"status": "proposal, not reviewed by a human", "created_at": now_iso(),
+                     "prompt": prompt, "program": program, "proposal": proposal})
+    print("saved", out)
+    return 1 if proposal["llm_error"] else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
+    lt = sub.add_parser("ltlf")
+    lt.add_argument("--run-id", default="", help="a recorded run (runtime/traces/<id>.meta.json)")
+    lt.add_argument("--program-file", default="")
+    lt.add_argument("--prompt", default="", help="the user's command (default: from the run's sidecar)")
+    lt.add_argument("--no-llm", action="store_true", help="compiler only: no model call")
+    lt.add_argument("--dry-run", action="store_true", help="print the rendered review prompt, call no model")
     d = sub.add_parser("designer")
     d.add_argument("--dry-run", action="store_true", help="print the rendered prompt, call no model")
     a = sub.add_parser("answerer")
@@ -356,9 +451,21 @@ def main():
     w.add_argument("--kind", required=True, choices=["deterministic", "vlm", "llm"])
     w.add_argument("--model", default="")
     w.add_argument("--out", required=True)
+    e = sub.add_parser("extract")
+    e.add_argument("--image", required=True, help="camera frame (png / jpg)")
+    e.add_argument("--frame-id", required=True)
+    e.add_argument("--pose", required=True, help="x,y,heading_deg,pitch_deg when the frame was taken")
+    e.add_argument("--detections", default="", help="JSON file: [{label, bearing_deg, range_m, height_m}]")
+    e.add_argument("--map-file", default="", help="text file with the robot's ASCII map")
+    e.add_argument("--wanted", default="", help="comma separated feature names (default: hints of the question bank)")
+    e.add_argument("--extractor-id", required=True)
+    e.add_argument("--out", required=True)
+    e.add_argument("--dry-run", action="store_true", help="print the rendered prompt, call no model")
     args = ap.parse_args()
-    return {"designer": cmd_designer, "answerer": cmd_answerer, "wrap-observations": cmd_wrap}[args.cmd](args)
+    return {"designer": cmd_designer, "answerer": cmd_answerer, "wrap-observations": cmd_wrap,
+            "extract": cmd_extract, "ltlf": cmd_ltlf}[args.cmd](args)
 
 
 if __name__ == "__main__":
+    sys.modules.setdefault("run_agents", sys.modules[__name__])   # ltlf_agent does 'import run_agents': reuse this copy
     sys.exit(main())

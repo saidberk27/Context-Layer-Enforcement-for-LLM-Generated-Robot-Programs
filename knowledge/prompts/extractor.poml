@@ -9,7 +9,7 @@
   </task>
 
   <cp caption="Frame {{ frame.id }}">
-    <img src="{{ frame.image_path }}" alt="Camera frame" />
+    <p>The camera frame is attached to this message as an image.</p>
     <p>Robot pose when the frame was taken (robot map frame, metres and degrees; heading 0 = initial heading, positive = clockwise; pitch positive = camera tilted down): x = {{ frame.pose.x }}, y = {{ frame.pose.y }}, heading = {{ frame.pose.heading_deg }}, pitch = {{ frame.pose.pitch_deg }}.</p>
     <p>Camera height {{ robot.body.camera.height_m }} m, field of view {{ robot.body.camera.fov_deg }} deg.</p>
   </cp>

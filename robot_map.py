@@ -305,8 +305,11 @@ class Robot:
             rng = math.hypot(F, R)
             wx = self.x + F * s + R * c
             wy = self.y + F * c - R * s
+            f, _ = intrinsics(w, h)
             self.visible.append(dict(label=d["label"], rng=rng, h=H, x=wx, y=wy,
-                                     bearing=math.degrees(math.atan2(R, F))))
+                                     bearing=math.degrees(math.atan2(R, F)),
+                                     # goruntu merkezine gore dikey aci (+ = asagida): nisan icin egim duzeltmesi
+                                     elev=math.degrees(math.atan2(d["v"] - h / 2.0, f))))
             if d.get("center") and (self.crosshair is None or rng < self.crosshair[1]):
                 self.crosshair = (d["label"], rng)
             lst = self.landmarks.setdefault(d["label"], [])

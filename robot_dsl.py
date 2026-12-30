@@ -33,7 +33,7 @@ MAX_LINES = 150
 MAX_DEPTH = 6             # ic ice blok sayisi
 MAX_LOOP = 1000           # range(...) en fazla tur
 MAX_NUM = 100000.0
-MAX_STR = 40
+MAX_STR = 160             # reject("rule K1: ...") / say(...) metinleri icin (f_reject de 160'ta keser)
 STATEMENT_BUDGET = 60000  # bir programda calistirilabilecek en fazla ifade sayisi
 CALL_DEPTH = 8
 SLICE = 300               # eylemsiz bu kadar ifadeden sonra bir kare birak (arayuz donmasin)
@@ -61,6 +61,14 @@ class _Return(Exception):
         self.value = value
 
 
+class _Reject(Exception):
+    """reject("neden"): program istegi bilerek reddeder (hata degil; ProgramRunner.rejected)."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
 def fmt_num(x):
     x = float(x)
     if math.isinf(x) or math.isnan(x):
@@ -70,20 +78,20 @@ def fmt_num(x):
 
 def _n(v):
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ProgramError("arguman bir sayi olmali")
+        raise ProgramError("the argument must be a number")
     return float(v)
 
 
 def _s(v):
     if not isinstance(v, str):
-        raise ProgramError('arguman bir metin olmali (ornek: "Sofa")')
+        raise ProgramError('the argument must be a text (example: "Sofa")')
     return v
 
 
 def _arith(v):
     if isinstance(v, (bool, int, float)):
         return float(v)
-    raise ProgramError("islem icin sayi bekleniyordu")
+    raise ProgramError("a number was expected for this operation")
 
 
 # --------------------------------------------------------------------------------------
@@ -102,7 +110,7 @@ def _walk(rt, action, meters, sense=False, quiet=False):
         if fb and fb.get("blocked"):
             rt.robot.mark_blocked(REL[act])
             if not quiet:
-                rt.note("engel var, hareket durdu")
+                rt.note("obstacle ahead, movement stopped")
             return False
     return True
 
@@ -203,8 +211,12 @@ def p_goto(rt, x, y, tol=0.25):
             return True
         wp = r.plan_step(gx, gy)
         if wp is None:
-            rt.note("yol bulunamadi")
+            rt.note("no path found")
             return False
+        if math.hypot(wp[0] - r.x, wp[1] - r.y) < 0.08:
+            # Hedef engelin (dolap, tezgah) icinde kaldigindan planlayici onu en yakin bos hucreye kaydirdi ve
+            # robot oraya ulasti: hedefe yeterince yakinsa varmis say (yoksa 80 tur bosa doner, False dondurur).
+            return math.hypot(gx - r.x, gy - r.y) <= max(tol, 0.7)
         d = wrap(math.degrees(math.atan2(wp[0] - r.x, wp[1] - r.y)) - r.th)
         if abs(d) > 2.0:
             yield from _rot(rt, "yaw", +1, d)
@@ -213,9 +225,9 @@ def p_goto(rt, x, y, tol=0.25):
         if not ok:
             fails += 1
             if fails >= 4:
-                rt.note("hedefe giderken tekrar tekrar engele takildi")
+                rt.note("blocked again and again on the way to the target")
                 return False
-    rt.note("hedefe varilamadi (adim siniri)")
+    rt.note("target not reached (step limit)")
     return False
 
 
@@ -257,12 +269,19 @@ def p_find(rt, name, max_steps=30):
             break
     found = r.nearest_landmark(name) is not None
     if not found:
-        rt.note(f"'{name}' bulunamadi")
+        rt.note(f"'{name}' not found")
     return found
 
 
+def _known_free(r, occ, x, y):
+    i, j = rm.cell(x, y)
+    return rm._in(i, j) and r.lo[i, j] < rm.FREE_T and not occ[i, j]
+
+
 def p_goto_object(rt, name, stand=0.9):
-    """Nesnenin yanina (stand m uzaga) git ve ona don. Hafizada yoksa once arar. -> basarili mi."""
+    """Nesnenin yanina (stand m uzaga) git ve ona don. Hafizada yoksa once arar. -> basarili mi.
+    Zaten menzildeysen yerinden oynamaz. Bilinen-bos duran noktalar once denenir; hepsi basarisizsa
+    etrafi tarayip (harita guncellenir) bir tur daha dener."""
     r = rt.robot
     name = _s(name)
     stand = max(0.4, _n(stand))
@@ -272,46 +291,84 @@ def p_goto_object(rt, name, stand=0.9):
         if not ok:
             return False
         hit = r.nearest_landmark(name)
-    ox, oy, oh = hit[1]["x"], hit[1]["y"], hit[1]["h"]
-    dz = rm.CAM_HEIGHT - oh                       # etkilesim menzili ~1.4 m (3 boyutlu)
-    stand = min(stand, max(0.35, math.sqrt(max(0.0, 1.35 ** 2 - dz * dz))))
-    base = math.atan2(r.x - ox, r.y - oy)         # nesneden robota yon
-    for off in (0, 45, -45, 90, -90, 135, -135, 180):
-        a = base + math.radians(off)
-        sx, sy = ox + stand * math.sin(a), oy + stand * math.cos(a)
-        if r.plan_step(sx, sy) is None:
-            continue
-        ok = yield from p_goto(rt, sx, sy, 0.2)
-        if ok:
-            yield from p_face(rt, ox, oy)
+    for rnd in range(2):
+        ox, oy, oh = hit[1]["x"], hit[1]["y"], hit[1]["h"]
+        dz = rm.CAM_HEIGHT - oh                   # etkilesim menzili ~1.4 m (3 boyutlu)
+        reach = max(0.35, math.sqrt(max(0.0, 1.35 ** 2 - dz * dz)))
+        st = min(stand, reach)
+        if dz < 0:                                # nesne goz hizasindan yuksekte (duvara monteli mikrodalga):
+            st = min(st, 0.8)                     # daha yakin dur, yukari bakmak kolaylassin
+        if 0.3 <= math.hypot(r.x - ox, r.y - oy) <= min(reach - 0.1, 1.15):
+            yield from p_face(rt, ox, oy)         # zaten yakinda (or. az once yanindaki nesneyi aldi)
             return True
-    rt.note(f"'{name}' yanina gidilemedi")
+        base = math.atan2(r.x - ox, r.y - oy)     # nesneden robota yon
+        occ = r.occupied()
+        cands = []
+        for off in (0, 30, -30, 60, -60, 90, -90, 135, -135, 180):
+            for rad in (st, st - 0.15, st + 0.15):
+                if rad < 0.45 or rad > reach + 0.1:
+                    continue
+                a = base + math.radians(off)
+                cands.append((ox + rad * math.sin(a), oy + rad * math.cos(a)))
+        known = [c for c in cands if _known_free(r, occ, *c)]
+        tries = 0
+        for sx, sy in known + [c for c in cands if c not in known]:
+            if tries >= 6:
+                break
+            if r.plan_step(sx, sy) is None:
+                continue
+            tries += 1
+            ok = yield from p_goto(rt, sx, sy, 0.25)
+            if ok:
+                yield from p_face(rt, ox, oy)
+                return True
+        if rnd == 0:                              # harita eksik olabilir: etrafi tara, nesnenin yerini guncelle
+            yield from p_scan(rt)
+            hit = r.nearest_landmark(name) or hit
+    rt.note(f"could not go next to '{name}'")
     return False
 
 
 def p_aim(rt, name):
-    """Nesneye don ve kamerayi egerek nisangahi ustune getir. -> nisangah nesne uzerinde mi."""
+    """Nesneye don ve kamerayi egerek nisangahi ustune getir. -> nisangah nesne uzerinde mi.
+    Kapali dongu: algilayicinin verdigi yatay (bearing) ve dikey (elev) sapmaya gore don + eg;
+    kucuk nesnelerde (kupa, catal) sabit egim taramasi nesneyi kolayca kaciriyordu."""
     r = rt.robot
     name = _s(name)
     hit = r.nearest_landmark(name)
     if not hit:
         return False
     lm = hit[1]
+
+    def on_target():
+        c = r.crosshair
+        return bool(c and rm.name_match(c[0], name))
+
     yield from p_face(rt, lm["x"], lm["y"])
     yield {"sense": True}
     vis = r.visible_match(name)
-    if not vis:                                   # kadrajda degil: kamerayi egerek ara
-        for pt in (45.0, 60.0, 20.0):
+    if not vis:                                   # kadrajda degil: once hafizadaki yukseklige gore, sonra sabit egimlerle ara
+        est = math.degrees(math.atan2(rm.CAM_HEIGHT - lm["h"], max(0.2, math.hypot(lm["x"] - r.x, lm["y"] - r.y))))
+        for pt in (est, est - 10.0, est + 10.0, 45.0, 30.0, 20.0, 0.0, -15.0):
             yield from _set_pitch(rt, pt)
             yield {"sense": True}
             vis = r.visible_match(name)
             if vis:
                 break
-    if vis and abs(vis["bearing"]) > 2.0:
-        yield from _rot(rt, "yaw", +1, vis["bearing"])
+    for _ in range(4):                            # algilanan konuma gore duzelt
+        if vis is None or on_target():
+            break
+        if abs(vis["bearing"]) > 1.0:
+            yield from _rot(rt, "yaw", +1, vis["bearing"])
+        if abs(vis.get("elev", 0.0)) > 1.0:
+            yield from _set_pitch(rt, r.pitch + vis["elev"])
         yield {"sense": True}
         vis = r.visible_match(name)
-    if vis:
+    if on_target():
+        return True
+    if vis is not None and abs(vis["bearing"]) < 5.0 and abs(vis.get("elev", 0.0)) < 5.0:
+        return True                               # nesne kadrajin ortasinda: ada gore hedefli eylem icin yeterli
+    if vis:                                       # son care: tahmini egim etrafinda tarama
         rng, h = vis["rng"], vis["h"]
     else:
         rng = math.hypot(lm["x"] - r.x, lm["y"] - r.y)
@@ -320,10 +377,9 @@ def p_aim(rt, name):
     for dp in (0, 4, -4, 8, -8, 12, -12):
         yield from _set_pitch(rt, base + dp)
         yield {"sense": True}
-        c = r.crosshair
-        if c and rm.name_match(c[0], name):
+        if on_target():
             return True
-    rt.note(f"'{name}' uzerine nisan alinamadi")
+    rt.note(f"could not aim at '{name}'")
     return False
 
 
@@ -338,7 +394,7 @@ def _approach(rt, name):
 def p_pick_up(rt, name):
     """Nesneyi bul, yanina git, nisan al ve al. -> alindi mi."""
     if rt.robot.held:
-        rt.note("elin dolu")
+        rt.note("hand is full")
         return False
     ok = yield from _approach(rt, name)
     if not ok:
@@ -346,32 +402,87 @@ def p_pick_up(rt, name):
         hit = rt.robot.nearest_landmark(name)
         if not hit or rt.robot.rel(hit[1]["x"], hit[1]["y"])[0] > 1.4:
             return False
-    yield {"interact": "primary"}
+    got = yield from _act(rt, "pickup", name)
     yield {}
-    yield {}
-    got = bool(rt.robot.held)
+    got = got or bool(rt.robot.held)
     if got:
         rt.robot.forget(name)
     else:
-        rt.note(f"'{name}' alinamadi")
+        rt.note(f"could not pick up '{name}'")
     return got
 
 
 def p_put_on(rt, name):
     """Eldekini verilen yuzeyin (masa, sehpa...) ustune koy. -> konuldu mu."""
     if not rt.robot.held:
-        rt.note("elin bos")
+        rt.note("hand is empty")
         return False
     ok = yield from _approach(rt, name)
     if not ok:
-        return False
-    yield {"interact": "primary"}
+        hit = rt.robot.nearest_landmark(name)
+        if not hit or rt.robot.rel(hit[1]["x"], hit[1]["y"])[0] > 1.4:
+            return False
+    done = yield from _act(rt, "put", name)
     yield {}
-    yield {}
-    done = not rt.robot.held
+    done = done or not rt.robot.held
     if not done:
-        rt.note(f"'{name}' ustune konulamadi")
+        rt.note(f"could not put it on '{name}'")
     return done
+
+
+RETRY_PITCH = (None, 45.0, 60.0, 25.0)   # eylem tutmazsa kamerayi bu egimlere getirip yeniden dene
+
+
+def _pitch_tries(rt, name):
+    """Yeniden deneme egimleri: once nesnenin hafizadaki yuksekligine gore (yuksekteyse yukari bakar), sonra sabitler."""
+    r = rt.robot
+    hit = r.nearest_landmark(name)
+    out = list(RETRY_PITCH[:1])
+    if hit:
+        lm = hit[1]
+        base = math.degrees(math.atan2(rm.CAM_HEIGHT - lm["h"], max(0.2, math.hypot(lm["x"] - r.x, lm["y"] - r.y))))
+        out += [base, base - 10.0, base + 10.0, base - 20.0]
+    return out + list(RETRY_PITCH[1:])
+
+
+def _act(rt, kind, name):
+    """Ada gore hedefli eylem: {"interact": "kind:Name"} (pickup / put / open / close / turn_on / turn_off).
+    Ana dongu menzildeki (gorunen) uygun nesneye uygular, sonucu feedback["interact_ok"] ile bildirir.
+    Nesne kadrajda degilse kamera egilerek en fazla len(RETRY_PITCH) kez denenir. -> basarili mi."""
+    for p in _pitch_tries(rt, name):
+        if p is not None:
+            yield from _set_pitch(rt, p)
+        fb = yield {"interact": f"{kind}:{name}"}
+        yield {}
+        if fb and fb.get("interact_ok"):
+            return True
+    return False
+
+
+VERBS = {"open": "could not be opened", "close": "could not be closed",
+         "turn_on": "could not be turned on", "turn_off": "could not be turned off"}
+
+
+def _verb(verb):
+    """open / close / turn_on / turn_off ("Name"): nesneye yaklas, nisan al, eylemi uygula. -> basarili mi.
+    Ana dongu {"interact": "verb:Name"} niyetini uygular ve sonucu feedback["interact_ok"] ile bildirir."""
+    def prim(rt, name):
+        name = _s(name)
+        ok = yield from _approach(rt, name)
+        if not ok:
+            hit = rt.robot.nearest_landmark(name)
+            if not hit or rt.robot.rel(hit[1]["x"], hit[1]["y"])[0] > 1.4:
+                return False
+        done = yield from _act(rt, verb, name)
+        if not done:
+            rt.note(f"'{name}' {VERBS[verb]}")
+        return done
+    return prim
+
+
+def f_reject(rt, reason):
+    """Istegi reddet: program burada biter, robot hicbir sey yapmaz (kapsam disi / kural ihlali)."""
+    raise _Reject(str(reason)[:160])
 
 
 def p_interact(rt):
@@ -419,7 +530,7 @@ def s_see(rt, name):
 def _need(rt, name):
     hit = rt.robot.nearest_landmark(_s(name))
     if not hit:
-        raise ProgramError(f"'{name}' hafizada yok (once find/scan/explore kullan)")
+        raise ProgramError(f"'{name}' is not in memory (use find/scan/explore first)")
     return hit[1]
 
 
@@ -482,9 +593,14 @@ PRIMS = {
     "pick_up": ("gen", 1, 1, p_pick_up),
     "put_on": ("gen", 1, 1, p_put_on),
     "interact": ("gen", 0, 0, p_interact),
+    "open": ("gen", 1, 1, _verb("open")),
+    "close": ("gen", 1, 1, _verb("close")),
+    "turn_on": ("gen", 1, 1, _verb("turn_on")),
+    "turn_off": ("gen", 1, 1, _verb("turn_off")),
     "drop": ("gen", 0, 0, p_drop),
     "wait": ("gen", 1, 1, p_wait),
     "say": ("fn", 1, 1, f_say),
+    "reject": ("fn", 1, 1, f_reject),
     # sensorler
     "front": ("gen", 0, 0, _dir(0.0)),
     "back": ("gen", 0, 0, _dir(180.0)),
@@ -550,11 +666,11 @@ class _Validator:
         for s in tree.body:
             if isinstance(s, ast.FunctionDef):
                 if s.name in PRIMS or s.name in self.defs or s.name.startswith("__"):
-                    raise ProgramError(f"Satir {s.lineno}: '{s.name}' fonksiyon adi kullanilamaz")
+                    raise ProgramError(f"Line {s.lineno}: '{s.name}' cannot be used as a function name")
                 a = s.args
                 if (a.posonlyargs or a.vararg or a.kwonlyargs or a.kwarg or a.defaults
                         or a.kw_defaults or s.decorator_list or s.returns):
-                    raise ProgramError(f"Satir {s.lineno}: fonksiyonlarda sadece duz parametreler desteklenir")
+                    raise ProgramError(f"Line {s.lineno}: functions support plain parameters only")
                 self.defs[s.name] = len(a.args)
 
     def run(self):
@@ -562,26 +678,26 @@ class _Validator:
 
     def var(self, name, ln):
         if name in PRIMS or name in self.defs or name.startswith("__"):
-            raise ProgramError(f"Satir {ln}: '{name}' ayrilmis bir ad, degisken adi olamaz")
+            raise ProgramError(f"Line {ln}: '{name}' is a reserved name, not a variable name")
 
     def block(self, stmts, depth, in_func, in_loop, top=False):
         if depth > MAX_DEPTH:
-            raise ProgramError(f"Satir {stmts[0].lineno}: cok fazla ic ice blok")
+            raise ProgramError(f"Line {stmts[0].lineno}: too many nested blocks")
         for s in stmts:
             ln = s.lineno
             if isinstance(s, ast.Expr):
                 if not isinstance(s.value, ast.Call):
-                    raise ProgramError(f"Satir {ln}: tek basina ifade yerine komut cagir")
+                    raise ProgramError(f"Line {ln}: call a command instead of a bare expression")
                 self.expr(s.value, ln)
             elif isinstance(s, ast.Assign):
                 if len(s.targets) != 1 or not isinstance(s.targets[0], ast.Name):
-                    raise ProgramError(f"Satir {ln}: sadece 'ad = ifade' atamasi desteklenir")
+                    raise ProgramError(f"Line {ln}: only 'name = expression' assignment is supported")
                 self.var(s.targets[0].id, ln)
                 self.expr(s.value, ln)
             elif isinstance(s, ast.AugAssign):
                 if (not isinstance(s.target, ast.Name)
                         or type(s.op) not in (ast.Add, ast.Sub, ast.Mult, ast.Div)):
-                    raise ProgramError(f"Satir {ln}: sadece += -= *= /= desteklenir")
+                    raise ProgramError(f"Line {ln}: only += -= *= /= are supported")
                 self.var(s.target.id, ln)
                 self.expr(s.value, ln)
             elif isinstance(s, ast.If):
@@ -591,7 +707,7 @@ class _Validator:
                     self.block(s.orelse, depth + 1, in_func, in_loop)
             elif isinstance(s, ast.While):
                 if s.orelse:
-                    raise ProgramError(f"Satir {ln}: while-else desteklenmiyor")
+                    raise ProgramError(f"Line {ln}: while-else is not supported")
                 self.expr(s.test, ln)
                 self.block(s.body, depth + 1, in_func, True)
             elif isinstance(s, ast.For):
@@ -600,33 +716,33 @@ class _Validator:
                       and it.func.id == "range" and 1 <= len(it.args) <= 3 and not it.keywords
                       and isinstance(s.target, ast.Name) and not s.orelse)
                 if not ok:
-                    raise ProgramError(f"Satir {ln}: sadece 'for i in range(...):' desteklenir")
+                    raise ProgramError(f"Line {ln}: only 'for i in range(...):' is supported")
                 self.var(s.target.id, ln)
                 for a in it.args:
                     self.expr(a, ln)
                 self.block(s.body, depth + 1, in_func, True)
             elif isinstance(s, (ast.Break, ast.Continue)):
                 if not in_loop:
-                    raise ProgramError(f"Satir {ln}: break/continue sadece dongu icinde kullanilir")
+                    raise ProgramError(f"Line {ln}: break/continue only inside a loop")
             elif isinstance(s, ast.Pass):
                 pass
             elif isinstance(s, ast.Return):
                 if not in_func:
-                    raise ProgramError(f"Satir {ln}: return sadece fonksiyon icinde kullanilir")
+                    raise ProgramError(f"Line {ln}: return only inside a function")
                 if s.value is not None:
                     self.expr(s.value, ln)
             elif isinstance(s, ast.FunctionDef):
                 if not top:
-                    raise ProgramError(f"Satir {ln}: fonksiyon sadece en ustte tanimlanabilir")
+                    raise ProgramError(f"Line {ln}: functions can only be defined at the top level")
                 for a in s.args.args:
                     self.var(a.arg, ln)
                 self.block(s.body, depth + 1, True, False)
             else:
-                raise ProgramError(f"Satir {ln}: desteklenmeyen ifade")
+                raise ProgramError(f"Line {ln}: unsupported expression")
 
     def expr(self, n, ln, depth=0):
         if depth > 30:
-            raise ProgramError(f"Satir {ln}: ifade cok karmasik")
+            raise ProgramError(f"Line {ln}: expression too complex")
         d = depth + 1
         if isinstance(n, ast.Constant):
             v = n.value
@@ -634,14 +750,16 @@ class _Validator:
                 return
             if isinstance(v, (int, float)):
                 if abs(v) > MAX_NUM:
-                    raise ProgramError(f"Satir {ln}: sayi cok buyuk ({v})")
+                    raise ProgramError(f"Line {ln}: number too large ({v})")
                 return
-            if isinstance(v, str) and len(v) <= MAX_STR:
-                return
-            raise ProgramError(f"Satir {ln}: desteklenmeyen sabit")
+            if isinstance(v, str):
+                if len(v) <= MAX_STR:
+                    return
+                raise ProgramError(f"Line {ln}: text too long ({len(v)} characters, at most {MAX_STR})")
+            raise ProgramError(f"Line {ln}: unsupported constant")
         if isinstance(n, ast.Name):
             if n.id.startswith("__"):
-                raise ProgramError(f"Satir {ln}: gecersiz ad")
+                raise ProgramError(f"Line {ln}: invalid name")
             return
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd, ast.Not)):
             return self.expr(n.operand, ln, d)
@@ -659,36 +777,36 @@ class _Validator:
             return
         if isinstance(n, ast.Call):
             if not isinstance(n.func, ast.Name):
-                raise ProgramError(f"Satir {ln}: bilinmeyen komut")
+                raise ProgramError(f"Line {ln}: unknown command")
             name = n.func.id
             if n.keywords:
-                raise ProgramError(f"Satir {ln}: {name}() anahtar kelime argumani almaz")
+                raise ProgramError(f"Line {ln}: {name}() takes no keyword arguments")
             if name in PRIMS:
                 lo, hi = PRIMS[name][1], PRIMS[name][2]
             elif name in self.defs:
                 lo = hi = self.defs[name]
             else:
-                raise ProgramError(f"Satir {ln}: bilinmeyen komut '{name}'")
+                raise ProgramError(f"Line {ln}: unknown command '{name}'")
             if not lo <= len(n.args) <= hi:
                 want = str(lo) if lo == hi else f"{lo}-{hi}"
-                raise ProgramError(f"Satir {ln}: {name}() {want} arguman alir")
+                raise ProgramError(f"Line {ln}: {name}() takes {want} argument(s)")
             for a in n.args:
                 self.expr(a, ln, d)
             return
-        raise ProgramError(f"Satir {ln}: desteklenmeyen ifade")
+        raise ProgramError(f"Line {ln}: unsupported expression")
 
 
 def compile_program(text):
     if len(text) > MAX_CHARS or text.count("\n") > MAX_LINES:
-        raise ProgramError("Program cok uzun")
+        raise ProgramError("Program too long")
     try:
         tree = ast.parse(text)
     except SyntaxError as e:
-        raise ProgramError(f"Soz dizimi hatasi (satir {e.lineno})")
+        raise ProgramError(f"Syntax error (line {e.lineno})")
     except Exception:
-        raise ProgramError("Program ayristirilamadi")
+        raise ProgramError("Program could not be parsed")
     if not tree.body:
-        raise ProgramError("Program bos")
+        raise ProgramError("Program is empty")
     _Validator(tree).run()
     return tree
 
@@ -716,7 +834,9 @@ class ProgramRunner:
         self.done = False
         self.finished = False
         self.error = ""
+        self.rejected = ""                     # reject("...") cagrildiysa nedeni
         self.notes = []
+        self.problems = []                     # yalnizca note() (robot bir adimi yapamadi); say() burada yok
         self.progress = None
         self.done_lines = set()
         self.warn_lines = set()
@@ -730,7 +850,8 @@ class ProgramRunner:
 
     # -- bildirimler
     def note(self, msg):
-        self.notes.append(f"satir {self.line}: {msg}")
+        self.notes.append(f"line {self.line}: {msg}")
+        self.problems.append(self.notes[-1])     # say() de notes'a yazar; sorun olanlar ayrica burada
         self.warn_lines.add(self.line)
 
     def say(self, msg):
@@ -742,7 +863,7 @@ class ProgramRunner:
             self.line = s.lineno
             self._budget -= 1
             if self._budget < 0:
-                raise ProgramError("Program cok uzun (ifade siniri asildi)")
+                raise ProgramError("Program too long (statement limit reached)")
             self._since += 1
             if self._since >= SLICE:
                 self._since = 0
@@ -760,12 +881,12 @@ class ProgramRunner:
         elif isinstance(s, ast.AugAssign):
             name = s.target.id
             if name not in env:
-                raise ProgramError(f"tanimsiz degisken '{name}'")
+                raise ProgramError(f"undefined variable '{name}'")
             r = yield from self._eval(s.value, env)
             try:
                 env[name] = _BIN[type(s.op)](_arith(env[name]), _arith(r))
             except (ZeroDivisionError, OverflowError, ValueError):
-                raise ProgramError("gecersiz islem (sifira bolme?)")
+                raise ProgramError("invalid operation (division by zero?)")
         elif isinstance(s, ast.If):
             c = yield from self._eval(s.test, env)
             if c:
@@ -796,14 +917,14 @@ class ProgramRunner:
                 v = yield from self._eval(a, env)
                 f = _n(v)
                 if f != int(f):
-                    raise ProgramError("range(...) tam sayi ister")
+                    raise ProgramError("range(...) needs integers")
                 vals.append(int(f))
             try:
                 rng = range(*vals)
             except ValueError:
-                raise ProgramError("range(...) gecersiz")
+                raise ProgramError("range(...) is invalid")
             if len(rng) > MAX_LOOP:
-                raise ProgramError(f"range(...) en fazla {MAX_LOOP} tur olabilir")
+                raise ProgramError(f"range(...) can have at most {MAX_LOOP} rounds")
             body = _body_lines(s.body)
             total = len(rng)
             for i, v in enumerate(rng):
@@ -833,7 +954,7 @@ class ProgramRunner:
         if isinstance(n, ast.Name):
             if n.id in env:
                 return env[n.id]
-            raise ProgramError(f"tanimsiz degisken '{n.id}'")
+            raise ProgramError(f"undefined variable '{n.id}'")
         if isinstance(n, ast.UnaryOp):
             v = yield from self._eval(n.operand, env)
             if isinstance(n.op, ast.Not):
@@ -846,7 +967,7 @@ class ProgramRunner:
             try:
                 return _BIN[type(n.op)](_arith(a), _arith(b))
             except (ZeroDivisionError, OverflowError, ValueError):
-                raise ProgramError("gecersiz islem (sifira bolme?)")
+                raise ProgramError("invalid operation (division by zero?)")
         if isinstance(n, ast.BoolOp):
             is_and = isinstance(n.op, ast.And)
             v = True if is_and else False
@@ -862,7 +983,7 @@ class ProgramRunner:
                 try:
                     ok = _CMP[type(op)](left, right)
                 except TypeError:
-                    raise ProgramError("karsilastirma yapilamadi")
+                    raise ProgramError("comparison failed")
                 if not ok:
                     return False
                 left = right
@@ -870,7 +991,7 @@ class ProgramRunner:
         if isinstance(n, ast.Call):
             result = yield from self._call(n, env)
             return result
-        raise ProgramError("desteklenmeyen ifade")
+        raise ProgramError("unsupported expression")
 
     def _call(self, n, env):
         name = n.func.id
@@ -886,7 +1007,7 @@ class ProgramRunner:
             try:
                 return fn(*args)
             except (ValueError, OverflowError, ZeroDivisionError, TypeError):
-                raise ProgramError(f"{name}() icin gecersiz arguman")
+                raise ProgramError(f"invalid argument for {name}()")
         if kind == "fn":
             return fn(self, *args)
         result = yield from fn(self, *args)
@@ -895,7 +1016,7 @@ class ProgramRunner:
     def _call_user(self, name, args):
         fn = self.funcs[name]
         if self._depth >= CALL_DEPTH:
-            raise ProgramError("fonksiyon cagrilari cok derin")
+            raise ProgramError("function calls nested too deep")
         env = {a.arg: v for a, v in zip(fn.args.args, args)}
         saved = self.line
         self._depth += 1
@@ -923,15 +1044,21 @@ class ProgramRunner:
             self.done = self.finished = True
             self.line, self.progress = 0, None
             return {}
+        except _Reject as e:
+            self.done = self.finished = True
+            self.rejected = e.reason or "no reason given"
+            self.notes.append(f"REJECTED: {self.rejected}")
+            self.line, self.progress = 0, None
+            return {}
         except ProgramError as e:
             msg = str(e)
             self.done = True
-            self.error = msg if msg.startswith("Satir") else f"Satir {self.line}: {msg}"
+            self.error = msg if msg.startswith("Line") else f"Line {self.line}: {msg}"
             self.warn_lines.add(self.line)
             return {}
         except Exception as e:      # beklenmeyen: programi guvenle durdur
             self.done = True
-            self.error = f"Satir {self.line}: calisma hatasi ({type(e).__name__})"
+            self.error = f"Line {self.line}: runtime error ({type(e).__name__})"
             self.warn_lines.add(self.line)
             return {}
         p = intent.pop("progress", None)
@@ -952,29 +1079,34 @@ _OPP_NAME = {"move_forward": "move_backward", "move_backward": "move_forward",
              "turn_left": "turn_right", "turn_right": "turn_left",
              "look_up": "look_down", "look_down": "look_up"}
 _TXT = {
-    "move_forward": "{0} m ileri git",
-    "move_backward": "{0} m geri git",
-    "move_left": "{0} m sola kay",
-    "move_right": "{0} m saga kay",
-    "turn_left": "Sola {0} derece don",
-    "turn_right": "Saga {0} derece don",
-    "look_up": "{0} derece yukari bak",
-    "look_down": "{0} derece asagi bak",
-    "set_pitch": "Kamera egimini {0} dereceye getir",
-    "move_until_blocked": "Engele kadar ileri git",
-    "scan": "Etrafi tara (360 derece don, haritayi guncelle)",
-    "explore": "Odayi kesfet (bilinmeyen yer kalmayana dek gez)",
-    "goto": "({0}, {1}) noktasina git",
-    "face": "({0}, {1}) noktasina don",
-    "find": "{0} nesnesini bul (gerekirse kesfet)",
-    "goto_object": "{0} nesnesinin yanina git",
-    "aim": "{0} nesnesine nisan al",
-    "pick_up": "{0} nesnesini bul ve al",
-    "put_on": "Eldekini {0} ustune koy",
-    "interact": "Nisangahtaki nesneyle etkilesim (al / koy / ac-kapat)",
-    "drop": "Eldeki nesneyi birak",
-    "wait": "{0} sn bekle",
-    "say": "Soyle: {0}",
+    "move_forward": "Move {0} m forward",
+    "move_backward": "Move {0} m back",
+    "move_left": "Step {0} m left",
+    "move_right": "Step {0} m right",
+    "turn_left": "Turn left {0} degrees",
+    "turn_right": "Turn right {0} degrees",
+    "look_up": "Look up {0} degrees",
+    "look_down": "Look down {0} degrees",
+    "set_pitch": "Set camera pitch to {0} degrees",
+    "move_until_blocked": "Move forward until blocked",
+    "scan": "Scan around (turn 360 degrees, update the map)",
+    "explore": "Explore the room (until nothing is unknown)",
+    "goto": "Go to point ({0}, {1})",
+    "face": "Face point ({0}, {1})",
+    "find": "Find {0} (explore if needed)",
+    "goto_object": "Go next to {0}",
+    "aim": "Aim at {0}",
+    "pick_up": "Find and pick up {0}",
+    "put_on": "Put the held object on {0}",
+    "interact": "Interact with the aimed object (pick / put / open-close)",
+    "open": "Open {0}",
+    "close": "Close {0}",
+    "turn_on": "Turn on {0}",
+    "turn_off": "Turn off {0}",
+    "drop": "Drop the held object",
+    "wait": "Wait {0} s",
+    "say": "Say: {0}",
+    "reject": "REJECT: {0}",
 }
 _OPSYM = {ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/"}
 
@@ -1014,7 +1146,7 @@ def _say_call(call):
             return tpl.format(*texts)
         except IndexError:
             pass
-    return ("" if name in PRIMS else "Cagir: ") + f"{name}({', '.join(texts)})"
+    return ("" if name in PRIMS else "Call: ") + f"{name}({', '.join(texts)})"
 
 
 def explain_program(tree):
@@ -1031,24 +1163,24 @@ def explain_program(tree):
                 it = s.iter
                 v = _lit(it.args[0]) if len(it.args) == 1 else None
                 if s.target.id == "_" and isinstance(v, (int, float)) and not isinstance(v, bool):
-                    text = f"{fmt_num(v)} kez tekrarla:" if v else "0 kez tekrarla (atlanir):"
+                    text = f"Repeat {fmt_num(v)} times:" if v else "Repeat 0 times (skipped):"
                 else:
-                    text = f"{s.target.id} icin range({', '.join(_arg_text(a) for a in it.args)}) tekrarla:"
+                    text = f"Repeat for {s.target.id} in range({', '.join(_arg_text(a) for a in it.args)}):"
                 add(ln, depth, "loop", text, _body_lines(s.body))
                 walk(s.body, depth + 1)
             elif isinstance(s, ast.While):
-                add(ln, depth, "loop", f"Sart saglandikca tekrarla: {_unparse(s.test)}",
+                add(ln, depth, "loop", f"Repeat while: {_unparse(s.test)}",
                     _body_lines(s.body))
                 walk(s.body, depth + 1)
             elif isinstance(s, ast.If):
-                add(ln, depth, "block", f"Eger {_unparse(s.test)} ise:", _body_lines(s.body))
+                add(ln, depth, "block", f"If {_unparse(s.test)}:", _body_lines(s.body))
                 walk(s.body, depth + 1)
                 if s.orelse:
-                    add(_else_id(s), depth, "block", "Aksi halde:", _body_lines(s.orelse))
+                    add(_else_id(s), depth, "block", "Otherwise:", _body_lines(s.orelse))
                     walk(s.orelse, depth + 1)
             elif isinstance(s, ast.FunctionDef):
                 params = ", ".join(a.arg for a in s.args.args)
-                add(ln, depth, "block", f"Fonksiyon {s.name}({params}):", _body_lines(s.body))
+                add(ln, depth, "block", f"Function {s.name}({params}):", _body_lines(s.body))
                 walk(s.body, depth + 1)
             elif isinstance(s, ast.Expr):
                 add(ln, depth, "cmd", _say_call(s.value))
@@ -1057,11 +1189,11 @@ def explain_program(tree):
             elif isinstance(s, ast.AugAssign):
                 add(ln, depth, "cmd", f"{s.target.id} {_OPSYM[type(s.op)]}= {_unparse(s.value)}")
             elif isinstance(s, ast.Return):
-                add(ln, depth, "cmd", "Don" + (f": {_unparse(s.value)}" if s.value else ""))
+                add(ln, depth, "cmd", "Return" + (f": {_unparse(s.value)}" if s.value else ""))
             elif isinstance(s, ast.Break):
-                add(ln, depth, "cmd", "Donguden cik")
+                add(ln, depth, "cmd", "Exit the loop")
             elif isinstance(s, ast.Continue):
-                add(ln, depth, "cmd", "Sonraki tura gec")
+                add(ln, depth, "cmd", "Continue with the next round")
 
     walk(tree.body, 0)
     return items

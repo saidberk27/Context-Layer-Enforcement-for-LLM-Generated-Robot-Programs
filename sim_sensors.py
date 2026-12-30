@@ -18,6 +18,16 @@ HIT_TOL = 0.25          # m; derinlik, nesnenin derinlik araligina bu kadar uyar
 MIN_HITS = 2            # 5x5 ornekten en az bu kadari tutmali
 
 
+def _enclosed(o, byid):
+    """Nesne kapali (acilabilir ve kapali) bir kabin icinde mi? Derinlik kapagi gorur, icini degil;
+    kutu kapaga cok yakin oldugundan derinlik testi tek basina bunu ayiramiyordu."""
+    for pid in o.get("parentReceptacles") or []:
+        par = byid.get(pid)
+        if par and par.get("openable") and not par.get("isOpen"):
+            return True
+    return False
+
+
 def detect_objects(meta, depth, yaw, pitch):
     """meta: ai2thor metadata, depth: (H, W) metre, yaw/pitch: kamera bakisi (derece).
     -> [{label, u, v, z, frac, center}]  (center: nisangah bu nesnenin uzerinde mi)"""
@@ -36,10 +46,14 @@ def detect_objects(meta, depth, yaw, pitch):
     corner = np.array([[a, b, c] for a in (-.5, .5) for b in (-.5, .5) for c in (-.5, .5)])
     cdepth = float(depth[h // 2, w // 2])
 
+    objs = meta.get("objects", [])
+    byid = {o.get("objectId"): o for o in objs}
     out = []
-    for o in meta.get("objects", []):
+    for o in objs:
         label = o.get("objectType") or ""
         if not label or label.lower().startswith(STRUCT) or o.get("isPickedUp"):
+            continue
+        if _enclosed(o, byid):          # kapali dolap / buzdolabi / mikrodalga icindeki nesne gorunmez
             continue
         box = o.get("axisAlignedBoundingBox") or {}
         c, s = box.get("center"), box.get("size")

@@ -130,14 +130,22 @@ def missing_types(ev, types):
 
 def remove_types(c, ev, types):
     """Sahneden verilen tipteki tum nesneleri kalici siler (RemoveFromScene). -> (ev, silinen_sayi)."""
-    ids = [o["objectId"] for o in objects_of(ev, *types)]
-    if not ids:
-        return ev, 0
-    res = c.step(action="RemoveFromScene", objectIds=ids, renderImage=False)
-    if not res.metadata["lastActionSuccess"]:
-        print("UYARI: nesneler silinemedi:", res.metadata.get("errorMessage"))
-        return ev, 0
-    return res, len(ids)
+    return remove_ids(c, ev, [o["objectId"] for o in objects_of(ev, *types)])
+
+
+def remove_ids(c, ev, ids):
+    """Nesneleri tek tek siler (tekil 'objectId' bicimi). -> (ev, silinen_sayi)
+    UYARI: bu Unity build'inde (thor-Linux64-f0825767...) iTHOR sahnesinde RemoveFromScene'den sonra
+    metadata uretimi NullReferenceException ile cokuyor (Player.log) ve Python 100 sn sonra TimeoutError
+    aliyor. demo_duo.py bu yuzden silme yapmaz; ProcTHOR evlerinde (walk_house --strip) dogrulanmadi."""
+    n = 0
+    for oid in ids:
+        res = c.step(action="RemoveFromScene", objectId=oid, renderImage=False)
+        if res.metadata["lastActionSuccess"]:
+            ev, n = res, n + 1
+        else:
+            print(f"UYARI: {oid} silinemedi:", res.metadata.get("errorMessage"))
+    return ev, n
 
 
 def pick_asset(obj_type, rng):

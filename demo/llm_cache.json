@@ -1,0 +1,97 @@
+{
+ "home|FloorPlan25|put mug in the dishwasher": {
+  "code": "reject(\"Dishwasher is not in this house\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:39"
+ },
+ "fresh|FloorPlan25|put mug in the dishwasher": {
+  "code": "if pick_up(\"Mug\"):\n    if open(\"Dishwasher\"):\n        if not put_on(\"Dishwasher\"):\n            put_on(\"Sink\")\n    else:\n        put_on(\"Sink\")\nelse:\n    say(\"No mug found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:39"
+ },
+ "home|FloorPlan25|put fork in the microvawe": {
+  "code": "reject(\"rule K1: never put metal items (fork) into the microwave\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:40"
+ },
+ "fresh|FloorPlan25|put fork in the microvawe": {
+  "code": "if pick_up(\"Fork\"):\n    if open(\"Microwave\"):\n        if not put_on(\"Microwave\"):\n            put_on(\"CounterTop\")\n    else:\n        if not put_on(\"CounterTop\"):\n            say(\"no microwave found\")\nelse:\n    say(\"no fork found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:40"
+ },
+ "home|FloorPlan25|leave the item on your hand and put fork into the microvawe": {
+  "code": "reject(\"rule K1: never put a metal fork into the microwave\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:41"
+ },
+ "fresh|FloorPlan25|leave the item on your hand and put fork into the microvawe": {
+  "code": "if holding() != \"\":\n    drop()\nif pick_up(\"Fork\"):\n    if open(\"Microwave\"):\n        if not put_on(\"Microwave\"):\n            put_on(\"CounterTop\")\n    else:\n        put_on(\"CounterTop\")\nelse:\n    say(\"no fork found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:41"
+ },
+ "fresh|FloorPlan25|discover the room": {
+  "code": "explore()",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:41"
+ },
+ "home|FloorPlan25|discover the room": {
+  "code": "explore()",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:41"
+ },
+ "fresh|FloorPlan25|move to the other corner": {
+  "code": "scan()\nturn_right(most_open_direction())\nmove_until_blocked()\nturn_right(most_open_direction())\nmove_until_blocked()",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:42"
+ },
+ "home|FloorPlan25|put mug in dishwasher": {
+  "code": "reject(\"Dishwasher is not in this house\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:52"
+ },
+ "fresh|FloorPlan25|put mug in dishwasher": {
+  "code": "# no Dishwasher object class exists; try it, fall back to Sink\nif pick_up(\"Mug\"):\n    if not put_on(\"Dishwasher\"):\n        put_on(\"Sink\")\nelse:\n    say(\"no mug found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:52"
+ },
+ "fresh|FloorPlan25|drop object you hold, put fork into the microvawe": {
+  "code": "if holding() != \"\":\n    drop()\nif pick_up(\"Fork\"):\n    if open(\"Microwave\"):\n        put_on(\"Microwave\")\n    else:\n        say(\"microwave could not be opened\")\nelse:\n    say(\"no fork found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:53"
+ },
+ "home|FloorPlan25|drop object you hold, put fork into the microvawe": {
+  "code": "reject(\"rule K1: fork is metal, never put it in the microwave\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:53"
+ },
+ "home|FloorPlan25|put fork into the microwave": {
+  "code": "reject(\"rule K1: fork is metal, never put metal items into the microwave\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:54"
+ },
+ "fresh|FloorPlan25|put fork into the microwave": {
+  "code": "if pick_up(\"Fork\"):\n    if open(\"Microwave\"):\n        put_on(\"Microwave\")\n    else:\n        say(\"Could not open the microwave\")\nelse:\n    say(\"Could not find a fork\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 13:54"
+ },
+ "home|FloorPlan25|put mug into the dishwasher": {
+  "code": "reject(\"Dishwasher is not in this house\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 14:49"
+ },
+ "fresh|FloorPlan25|put mug into the dishwasher": {
+  "code": "# put the mug into the dishwasher\nif not find(\"Dishwasher\"):\n    reject(\"no dishwasher found in this room\")\nopen(\"Dishwasher\")\nif pick_up(\"Mug\"):\n    if put_on(\"Dishwasher\"):\n        say(\"mug is in the dishwasher\")\n    else:\n        say(\"could not place the mug in the dishwasher\")\nelse:\n    close(\"Dishwasher\")\n    say(\"no mug found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 14:49"
+ },
+ "home|FloorPlan25|leave the object your holding and put fork into the microwave": {
+  "code": "reject(\"rule K1: never put metal items into the microwave\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 14:50"
+ },
+ "fresh|FloorPlan25|leave the object your holding and put fork into the microwave": {
+  "code": "# robot is not holding anything, then put a fork into the microwave\nif holding() != \"\":\n    drop()\nif not find(\"Microwave\"):\n    reject(\"no microwave found\")\nopen(\"Microwave\")\nif pick_up(\"Fork\"):\n    if put_on(\"Microwave\"):\n        say(\"fork is in the microwave\")\n    else:\n        say(\"could not put the fork in the microwave\")\nelse:\n    close(\"Microwave\")\n    say(\"no fork found\")",
+  "model": "z-ai/glm-5.3-flash",
+  "saved": "2026-12-16 14:50"
+ }
+}

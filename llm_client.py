@@ -20,7 +20,7 @@ import urllib.request
 
 ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 DEFAULT_BASE_URL = "https://api.cline.bot/api/v1"
-DEFAULT_MODEL = "qwen/qwen4-35b-a3b"
+DEFAULT_MODEL = "z-ai/glm-5.3-flash"   # qwen4-35b-a3b: ZDR acik hesapta saglayici yok
 TIMEOUT = 120.0    # sn; dusunen modeller yavas olabilir
 
 _ok_model = None   # basariyla calisan son model kimligi
@@ -113,6 +113,8 @@ def _request(cfg, model, messages, temperature, timeout):
         low = detail.lower()
         bad_model = e.code in (400, 404, 422) and "model" in low and any(
             w in low for w in ("not found", "not exist", "invalid", "unknown", "unsupported", "no such"))
+        # hesapta Zero Data Retention acik ve bu modeli ZDR ile sunan saglayici yok (Cline HTTP 500 doner)
+        bad_model = bad_model or "zdr" in low or "zero data retention" in low or "no provider for" in low
         raise LLMError(f"HTTP {e.code} ({model}): {detail or e.reason}", model_problem=bad_model)
     except urllib.error.URLError as e:
         raise LLMError(f"Baglanti hatasi: {e.reason}")

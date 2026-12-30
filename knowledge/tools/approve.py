@@ -4,8 +4,10 @@
     python knowledge/tools/approve.py list
         recorded runs (runtime/traces/run-*.jsonl) that have no record yet
     python knowledge/tools/approve.py review RUN_ID --by NAME [--suggest] [--lang tr] [--program-file F] [--prompt TEXT]
-        show the run, collect LTLf clauses (typed by you, or proposed by the LLM with --suggest and then
-        accepted / replaced), evaluate them and every active restriction on the trace, then approve or reject.
+        show the run, translate the program into LTLf clauses automatically (tools/ltlf_compiler.py, offline;
+        with --suggest the LLM also writes the LTLf of the command alone and the tool checks the program against it,
+        adding what the program does not guarantee: tools/ltlf_agent.py), let you accept / extend /
+        replace them, evaluate them and every active restriction on the trace, then approve or reject.
         Rejected records are kept too: they are the correction examples.
 
 --program-file replaces the program with a corrected one (validated by the DSL compiler); the record then says
@@ -24,17 +26,17 @@ import sys
 from pathlib import Path
 
 import run_agents as ra          # also puts the project root and knowledge/ on sys.path
+import ltlf_agent
 import ltlf_eval
 import validate
 import robot_dsl
-from trace_recorder import program_objects
 
 K = ra.KNOWLEDGE_DIR
 TRACE_DIR = K / "runtime" / "traces"
 RECORD_DIR = K / "runtime" / "records"
 ATOMS_PATH = K / "runtime" / "atoms" / "atoms.core.json"
 SOURCES = {"LLM": "llm", "kural": "rule", "ham": "raw"}
-ROLES = ("goal", "safety", "ordering", "precondition", "postcondition", "invariant")
+ROLES = ltlf_agent.ROLES
 REASONS = ("wrong_program", "wrong_formula", "unsafe", "violates_decision", "inefficient", "other")
 
 
@@ -65,29 +67,7 @@ def cmd_list(_args):
     return 0
 
 
-def make_clause(index, cid, role, nl, formula):
-    """-> (clause, note). clause is None when it is invalid; note is then the reason."""
-    formula = (formula or "").strip()
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", cid or ""):
-        return None, "id must be lower-case snake_case"
-    if role not in ROLES:
-        return None, f"role must be one of {', '.join(ROLES)}"
-    if not (nl or "").strip():
-        return None, "the plain-English meaning is required"
-    try:
-        atoms = sorted(ltlf_eval.atoms_of(ltlf_eval.parse(formula)))
-    except ltlf_eval.LtlfError as e:
-        return None, f"formula does not parse: {e}"
-    notes = []
-    for a in atoms:
-        atom = validate.lookup_atom(index, a)
-        if atom is None:
-            return None, f"atom '{a}' is not in the atom dictionary"
-        if atom["status"] != "implemented":
-            notes.append(f"atom '{a}' is {atom['status']}")
-    clause = {"id": cid, "role": role, "nl": nl.strip(),
-              "ltlf": {"syntax": "ltlf-v1", "formula": formula, "atoms": atoms}}
-    return clause, "; ".join(notes)
+make_clause = ltlf_agent.make_clause     # (index, id, role, nl, formula) -> (clause | None, note)
 
 
 def enter_clauses(index, clauses):
@@ -106,31 +86,6 @@ def enter_clauses(index, clauses):
         if note:
             print("  note:", note, "(it cannot be checked on a trace yet)")
         out.append(clause)
-
-
-def suggest(index, prompt, program, explanation, atoms_doc, decisions, objects):
-    ctx = {"prompt": prompt, "program": program, "explanation": explanation, "objects": ", ".join(objects) or "none",
-           "atoms": [{"name": a["name"], "description": a["description"], "status": a["status"]}
-                     for a in atoms_doc["atoms"]],
-           "decisions": [{"id": d["id"], "kind": d["kind"],
-                          "statement_en": d["statement"].get("en") or d["statement"]["original"]} for d in decisions]}
-    text, model = ra.ask(ra.render("ltlf.poml", ctx))
-    reply = ra.parse_json(text)
-    items = reply.get("clauses", []) if isinstance(reply, dict) else reply
-    clauses = []
-    for it in items:
-        clause, note = make_clause(index, it.get("id", ""), it.get("role", "goal"), it.get("nl", ""),
-                                   it.get("formula", ""))
-        if clause is None:
-            print("  dropped a suggested clause:", note, "|", it)
-        else:
-            clauses.append(clause)
-    if isinstance(reply, dict):
-        if reply.get("missing_atoms"):
-            print("  the model needed atoms that are not implemented:", reply["missing_atoms"])
-        if reply.get("notes"):
-            print("  model notes:", reply["notes"])
-    return clauses, model
 
 
 def evaluate(clauses, states):
@@ -208,23 +163,22 @@ def cmd_review(args):
     atoms_doc = ra.load_json(ATOMS_PATH)
     index = validate.atom_index(atoms_doc)
     decisions = [d for _, d in ra.load_dir("runtime/human_decisions/*.json") if d["status"] == "active"]
-    objects = program_objects(tree)
 
-    suggested = []
-    clauses = []
-    if args.suggest:
-        suggested, _model = suggest(index, prompt, program, explanation, atoms_doc, decisions, objects)
-        print("\nSUGGESTED CLAUSES")
-        for c in suggested:
-            print(f"  [{c['role']}] {c['id']}: {c['nl']}\n      {c['ltlf']['formula']}")
+    print("\nLTLf: translating the program" + (" and asking the model to review the result" if args.suggest else "") + " ...")
+    proposal = ltlf_agent.run(prompt, program, atoms_doc, decisions, use_llm=args.suggest, index=index)
+    suggested = proposal["clauses"]
+    print("PROPOSED CLAUSES")
+    ltlf_agent.print_proposal(proposal)
+    clauses, answer = [], ""
+    if suggested:
         answer = input("accept them as they are? [y = accept / n = start empty / e = keep and add]: ").strip().lower()
         if answer == "y":
             clauses = list(suggested)
         elif answer == "e":
             clauses = enter_clauses(index, suggested)
     else:
-        print("\nWrite the LTLf clauses (see knowledge/docs/ltlf-syntax.md; atoms are in runtime/atoms/atoms.core.json).")
-    if not args.suggest or answer not in ("y", "e"):
+        print("Write the LTLf clauses yourself (see knowledge/docs/ltlf-syntax.md; atoms are in runtime/atoms/atoms.core.json).")
+    if answer not in ("y", "e"):
         clauses = enter_clauses(index, [])
 
     print("\nCLAUSES ON THE TRACE")
@@ -264,6 +218,9 @@ def cmd_review(args):
         m = re.search(r"([\d.]+) sn", info)
         if m:
             gen["latency_s"] = float(m.group(1))
+    gen["ltlf"] = {"source": ("compiler+llm" if proposal["model"] else "compiler") if suggested else "human",
+                   "compiler_version": proposal["compiler_version"],
+                   **({"model": proposal["model"]} if proposal["model"] else {})}
 
     robot_ref = ra.robot_ref() or atoms_doc["robot_ref"]
     record = {
