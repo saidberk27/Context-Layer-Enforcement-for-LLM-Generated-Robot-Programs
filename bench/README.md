@@ -29,3 +29,7 @@ bash bench/wsl.sh exec --split test --scene 5     # and 14, 17
 bash bench/wsl.sh demo --profile home --n 5       # and fresh
 python bench/analyze.py --split test --tex        # needs only numpy
 ```
+
+## Interface screenshots
+
+`bench/shots.py` replays logged programs in the demo window and writes `report/figures/ui_*.png` (command in its docstring; no LLM calls).

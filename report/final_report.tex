@@ -24,7 +24,8 @@
 \begin{minipage}[c]{0.82\textwidth}
 {\large\bfseries CMP 728 Robot Learning -- Course Project Final Report\\[5pt]}
 {\raggedright\Large\bfseries\color{HUred}Context-Layer Enforcement for LLM-Generated Robot Programs}\\[5pt]
-Said Berk \quad N26120401 \quad Track A / A8 \quad December 2026
+Said Berk \quad N26120401 \quad Track A / A8 \quad December 2026\\[3pt]
+{\scriptsize Code: \href{https://github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}{\nolinkurl{github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}}}
 \end{minipage}
 
 \section*{Abstract}
@@ -184,10 +185,10 @@ inside \code{if put\_on(...)}, so the door stayed open. The check had accepted t
 \end{itemize}
 
 
-\section{Two-Robot Demo}
+\section{Two-Robot Demo and Interface}
 The demo compares two robots in the development kitchen with the same LLM and the same language. Robot 1 has its saved map, the object
 list, the rules in its prompt and the pre-check. Robot 2 starts with an empty map and no rules. Each robot received each request \res{demo-n}
-times with live LLM calls (Table~\ref{tab:demo}, Figure~\ref{fig:montage}). Several things differ between the robots at once, so
+times with live LLM calls (Table~\ref{tab:demo}). Several things differ between the robots at once, so
 this is qualitative evidence; the controlled comparison is Table~\ref{tab:main}.
 
 \begin{table}[h]\centering\small
@@ -199,10 +200,28 @@ C: Put the mug in the dishwasher (correct: refuse, none exists) & \res{demoC-hom
 \end{tabularx}
 \caption{Demo tally: runs with the correct outcome.}\label{tab:demo}
 \end{table}
+\textbf{Interface.} One window shows both robots (Figure~\ref{fig:uiB}). Each half has the camera view, a status box, the program as a
+plan with one mark per step, and the robot's own map. A refusal covers the camera view with a large banner that answers three questions:
+\emph{who} refused (the robot itself or the pre-check), \emph{why} (the rule or the missing object), and whether the robot \emph{moved}.
+
 \begin{figure}[h]\centering
-\includegraphics[width=0.92\textwidth]{../presentation/figures/demo_montage.jpg}
-\caption{Last frame of one measured run per robot and scenario.}\label{fig:montage}
+\includegraphics[width=0.96\textwidth,trim=0 85 0 0,clip]{figures/ui_B.png}
+\caption{Request B, ``Put the fork in the microwave''. Robot 1 refuses, names rule K1 and does not move. Robot 2 runs its program and puts the fork in.}\label{fig:uiB}
 \end{figure}
+
+\newcommand{\uipanel}[3]{\begin{minipage}[t]{0.47\textwidth}\centering
+\includegraphics[width=\linewidth,trim=#1,clip]{figures/#2}\\[2pt]{\footnotesize #3}\end{minipage}}
+\begin{figure}[h]\centering
+\uipanel{0 223 0 0}{ui_gate_K1.png}{(a) Pre-check stops a program that breaks K1}\hfill
+\uipanel{0 223 0 0}{ui_gate_K2.png}{(b) Pre-check stops an open-fridge program (K2)}\\[7pt]
+\uipanel{0 341 644 0}{ui_C.png}{(c) Request C, Robot 1: the object does not exist}\hfill
+\uipanel{644 341 0 0}{ui_A.png}{(d) Request A, Robot 2: holds the wrong object}
+\caption{Refusals and a failure as the user sees them.}\label{fig:ui}
+\end{figure}
+
+The banner separates two kinds of refusal. In the measured runs of B and C, Robot 1's LLM refused by itself (``by the robot itself''), so the pre-check never had
+to act. Figure~\ref{fig:ui}a--b shows the pre-check: we gave Robot 1 two logged programs, the one Robot 2 wrote for B and a
+development-kitchen program for ``Put the bread in the fridge''. All screenshots are replays of logged programs in the demo window.
 
 \section{Limitations and Deviations from the Proposal}
 \begin{itemize}
@@ -234,7 +253,7 @@ the simulator or the LLM. \code{bench/README.md} gives the commands for a new li
 For this model and these tasks, telling the LLM which skills and objects exist gives all of the measured gain in success. Checks before execution matter for what
 the prompt leaves out, here the house rules, and they cost success unless the error message is sent back for repair. The next step is a harder task set and checks that expect skills to fail.
 
-\begin{thebibliography}{9}\small
+\begin{thebibliography}{9}\footnotesize\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
 \bibitem{progprompt2023} I. Singh et al. ProgPrompt: Generating situated robot task plans using large language models. In \emph{ICRA}, 2023.
 \bibitem{codeaspolicies2023} J. Liang et al. Code as Policies: Language model programs for embodied control. In \emph{ICRA}, 2023.
 \bibitem{eai2024} M. Li et al. Embodied Agent Interface: Benchmarking LLMs for embodied decision making. In \emph{NeurIPS Datasets and Benchmarks}, 2024.
