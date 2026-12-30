@@ -129,6 +129,7 @@
       {\Large\bfseries\color{HUred}\inserttitle\par}\vspace{4pt}
       {\normalsize\insertsubtitle\par}\vspace{10pt}
       {\normalsize\insertauthor\par}\vspace{2pt}
+{\fontsize{6.5}{8}\selectfont\href{https://github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}{\textcolor{RLblue}{\texttt{github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}}}\par}\vspace{2pt}
       {\small\color{MidGray}Track A -- A8: verified language-to-skill robot programs\par}
       {\small\color{MidGray}\insertdate\par}
   \end{columns}
@@ -252,6 +253,21 @@
 
 % ===========================================================================
 % Click 1: the level pipeline. Click 2: two independent agents (program vs LTLf) and the cross-check.
+\begin{frame}{The AI model}
+  \begin{itemize}
+    \item \textbf{\res{model}} (Z.ai): 320B-parameter mixture of experts, 18B active, always ``thinks'' before it answers
+    \item \textbf{Its only job:} request $\rightarrow$ program, or \texttt{reject(reason)}
+    \begin{itemize}
+      \item no camera image, no direct robot control
+      \item checks, rules, navigation and scoring are ordinary code
+    \end{itemize}
+    \item Used as is, no fine-tuning; temperature 0.2
+    \item No seed in the API $\rightarrow$ every program is logged and can be replayed
+    \item No other learned model: the object detector is simulated
+  \end{itemize}
+\end{frame}
+
+% ===========================================================================
 \begin{frame}{Method: one context layer}
   \centering
   \begin{tikzpicture}[
@@ -420,6 +436,17 @@
 \end{frame}
 
 % ===========================================================================
+\newcommand{\uip}[3]{\begin{minipage}[t]{0.485\textwidth}\centering
+    \includegraphics[width=0.93\linewidth,trim=#1,clip]{figures/#2}\\[2pt]{\small #3}\end{minipage}}
+\begin{frame}{What the user sees: two kinds of refusal}
+  \centering
+  \uip{0 341 644 0}{ui_C.png}{``\emph{Put the mug in the dishwasher}''\\ the \textbf{LLM} refuses}\hfill
+  \uip{0 223 0 0}{ui_gate_K2.png}{``\emph{Put the bread in the fridge}''\\ the \textbf{pre-check} stops it: door left open}\\[6pt]
+  {\small The banner says \textbf{who} refused, \textbf{why}, and whether the robot \textbf{moved}}\par
+  {\scriptsize\color{MidGray}Replays of logged programs}
+\end{frame}
+
+% ===========================================================================
 \begin{frame}{By-product: house knowledge as a portable file}
   \begin{center}
   \begin{tikzpicture}[node distance=9mm,
@@ -493,6 +520,7 @@
   {\color{HUred}\rule{0.35\textwidth}{0.8pt}\par}\vspace{12pt}
   {\LARGE\color{DarkGray}Any questions?\par}\vspace{22pt}
   {\normalsize\insertauthor\par}\vspace{2pt}
+{\fontsize{6.5}{8}\selectfont\href{https://github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}{\textcolor{RLblue}{\texttt{github.com/saidberk27/Context-Layer-Enforcement-for-LLM-Generated-Robot-Programs}}}\par}\vspace{2pt}
   {\small\color{MidGray}\insertshorttitle\ \textbullet\ CMP 728 Robot Learning\par}
   \vfill
 \end{frame}
@@ -564,6 +592,45 @@
       C absent  & \res{demoC-home} & \res{demoC-fresh}\\
       \bottomrule
     \end{tabular}
+  \end{columns}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Backup: more interface screens}
+  \centering
+  \uip{0 223 0 0}{ui_gate_K1.png}{``\emph{Put the fork in the microwave}''\\ pre-check stops the program Robot 2 wrote}\hfill
+  \uip{644 341 0 0}{ui_A.png}{``\emph{Pick up the coffee cup ...}''\\ Robot 2 holds the wrong object (Cup)}\\[10pt]
+  {\scriptsize\color{MidGray}Replays of logged programs}
+\end{frame}
+
+% ===========================================================================
+\begin{frame}{Backup: references}
+  \scriptsize
+  \begin{columns}[T]
+    \column{0.48\textwidth}
+    \textbf{Planning}\\
+    Huang et al. Zero-Shot Planners. ICML 2022\\
+    Ahn et al. SayCan. CoRL 2022\\
+    Singh et al. ProgPrompt. ICRA 2023\\
+    Liang et al. Code as Policies. ICRA 2023\\[5pt]
+    \textbf{Repair}\\
+    Raman et al. CAPE. ICRA 2024\\
+    Madaan et al. Self-Refine. NeurIPS 2023\\[5pt]
+    \textbf{Safety and logic}\\
+    Yang et al. Safety Chip. arXiv:2309.09919, 2023\\
+    Ravichandran et al. RoboGuard. arXiv:2503.07885, 2025\\
+    De Giacomo, Vardi. LTLf. IJCAI 2013\\
+    Chen et al. NL2TL. EMNLP 2023
+    \column{0.48\textwidth}
+    \textbf{Benchmarks and simulator}\\
+    Li et al. Embodied Agent Interface. NeurIPS D\&B 2024\\
+    Choi et al. LoTa-Bench. ICLR 2024\\
+    Yin et al. SafeAgentBench. arXiv:2412.13178, 2024\\
+    Kolve et al. AI2-THOR. arXiv:1712.05474, 2017\\[5pt]
+    \textbf{Model}\\
+    Z.ai. GLM-5.3-Flash documentation.\\
+    docs.z.ai/guides/llm/glm-5.3-flash\\[8pt]
+    Full titles are in the report.
   \end{columns}
 \end{frame}
 
